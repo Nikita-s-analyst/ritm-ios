@@ -1,0 +1,158 @@
+import SwiftUI
+import UniformTypeIdentifiers
+
+struct JSONDocument: FileDocument {
+    static var readableContentTypes: [UTType] { [.json] }
+    var data: Data
+    init(data: Data) { self.data = data }
+    init(configuration: ReadConfiguration) throws { data = configuration.file.regularFileContents ?? Data() }
+    func fileWrapper(configuration: WriteConfiguration) throws -> FileWrapper { FileWrapper(regularFileWithContents: data) }
+}
+
+struct MoreView: View {
+    @EnvironmentObject private var store: TaskStore
+    @EnvironmentObject private var notifications: NotificationManager
+    @State private var importing = false
+    @State private var exporting = false
+    @State private var exportDoc = JSONDocument(data: Data())
+    @State private var pendingReplace: ImportPlan?
+    @State private var message: String?
+    @State private var copied = false
+    @State private var path: [String] = LaunchArgs.screen == "archive" ? ["archive"] : []
+
+    var body: some View {
+        NavigationStack(path: $path) {
+            List {
+                Section {
+                    Button("Импорт из JSON") { importing = true }
+                        .accessibilityIdentifier("importButton")
+                    Button("Экспорт в JSON") { startExport() }
+                        .accessibilityIdentifier("exportButton")
+                    Button(copied ? "Скопировано" : "Скопировать инструкцию для Claude") {
+                        UIPasteboard.general.string = ImportInstruction.text()
+                        copied = true
+                    }
+                    .accessibilityIdentifier("copyInstruction")
+                } header: {
+                    Text("Импорт и экспорт")
+                } footer: {
+                    Text("Инструкцию вставь в чат с Claude, допиши список задач — получишь JSON для импорта. Экспорт заодно служит бэкапом.")
+                }
+
+                Section("Задачи") {
+                    NavigationLink("Архив", value: "archive").accessibilityIdentifier("archiveLink")
+                    if store.hasDemo {
+                        Button("Удалить демо-задачи", role: .destructive) { store.removeDemo() }
+                            .accessibilityIdentifier("removeDemo")
+                    }
+                }
+
+                Section {
+                    LabeledContent("Уведомления", value: notifications.diagnostics.authorization)
+                    LabeledContent("Time Sensitive", value: notifications.diagnostics.timeSensitive)
+                    LabeledContent("Запланировано", value: "\(notifications.diagnostics.pending)")
+                        .accessibilityIdentifier("pendingCount")
+                    if let next = notifications.diagnostics.nextFire {
+                        LabeledContent("Ближайшее", value: RitmCalendar.relative(next))
+                    }
+                    LabeledContent("Пинков в плане", value: "\(notifications.lastPlanned.count)")
+                        .accessibilityIdentifier("plannedCount")
+                    Button("Тестовая задача: начать через минуту") { createTestTask() }
+                        .accessibilityIdentifier("testTask")
+                    Button("Открыть настройки уведомлений") {
+                        if let url = URL(string: UIApplication.openNotificationSettingsURLString) { UIApplication.shared.open(url) }
+                    }
+                } header: {
+                    Text("Пинки")
+                } footer: {
+                    Text("Тестовая задача начнёт пинать через минуту, а через 3 минуты — уже как просроченная, если взять её в работу. Заблокируй телефон и проверь часы.")
+                }
+
+                Section("Подпись") {
+                    if let expiry = Signing.expirationDate() {
+                        LabeledContent("Действует до", value: RitmCalendar.relative(expiry))
+                        LabeledContent("Осталось", value: "\(max(0, Signing.daysLeft(until: expiry))) дн.")
+                    } else {
+                        Text("Профиль подписи не найден — так бывает в симуляторе").foregroundStyle(Theme.secondaryText)
+                    }
+                }
+
+                Section {
+                    LabeledContent("Версия", value: version)
+                }
+            }
+            .navigationTitle("Ещё")
+            .navigationDestination(for: String.self) { _ in ArchiveView() }
+            .task { await notifications.refreshDiagnostics() }
+            .refreshable { await notifications.refreshDiagnostics() }
+        }
+        .fileImporter(isPresented: $importing, allowedContentTypes: [.json]) { result in
+            handleImport(result)
+        }
+        .fileExporter(isPresented: $exporting, document: exportDoc, contentType: .json,
+                      defaultFilename: "Ритм " + Date.now.formatted(.iso8601.year().month().day())) { result in
+            if case .failure(let e) = result { message = "Экспорт не удался: \(e.localizedDescription)" }
+        }
+        .confirmationDialog("Заменить все задачи?", isPresented: Binding(get: { pendingReplace != nil }, set: { if !$0 { pendingReplace = nil } }),
+                            titleVisibility: .visible, presenting: pendingReplace) { plan in
+            Button("Заменить: \(plan.upserts.count) задач", role: .destructive) {
+                store.apply(plan)
+                message = "Задачи заменены: \(plan.upserts.count)"
+            }
+        } message: { _ in
+            Text("Режим replace: текущие задачи удалятся. Сначала сделай экспорт, если нужен бэкап.")
+        }
+        .alert("Импорт", isPresented: Binding(get: { message != nil }, set: { if !$0 { message = nil } })) {
+            Button("Ок", role: .cancel) {}
+        } message: { Text(message ?? "") }
+    }
+
+    private var version: String {
+        let v = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "?"
+        let b = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "?"
+        return "\(v) (\(b))"
+    }
+
+    private func startExport() {
+        do {
+            exportDoc = JSONDocument(data: try TaskExporter.export(store.snapshots()))
+            exporting = true
+        } catch {
+            message = "Экспорт не удался: \(error.localizedDescription)"
+        }
+    }
+
+    private func handleImport(_ result: Result<URL, Error>) {
+        switch result {
+        case .failure(let e):
+            message = e.localizedDescription
+        case .success(let url):
+            let access = url.startAccessingSecurityScopedResource()
+            defer { if access { url.stopAccessingSecurityScopedResource() } }
+            guard let data = try? Data(contentsOf: url) else { message = "Не удалось прочитать файл"; return }
+            switch TaskImporter.plan(data, existing: store.snapshots()) {
+            case .failure(let f):
+                message = "Ничего не импортировано:\n" + f.messages.prefix(15).joined(separator: "\n")
+                    + (f.messages.count > 15 ? "\n…и ещё \(f.messages.count - 15)" : "")
+            case .success(let plan):
+                if plan.mode == .replace {
+                    pendingReplace = plan
+                } else {
+                    store.apply(plan)
+                    message = "Добавлено: \(plan.newCount), обновлено: \(plan.updatedCount)"
+                }
+            }
+        }
+    }
+
+    private func createTestTask() {
+        let start = NagPlanner.ceilMinute(Date.now.addingTimeInterval(60))
+        do {
+            try store.create(TaskSnapshot(title: "Тестовая задача", notes: "Проверка пинков — удали после теста",
+                                          status: .todo, startAt: start, dueAt: start.addingTimeInterval(3 * 60)))
+            message = "Создана: пинки начнутся в \(RitmCalendar.hm(start))"
+        } catch {
+            message = error.localizedDescription
+        }
+    }
+}

@@ -1,0 +1,218 @@
+import XCTest
+
+/// Нажимают реальные кнопки в симуляторе. Данные — демо-задачи в памяти (-uitest -demo), уведомления выключены.
+final class RitmUITests: XCTestCase {
+    override func setUp() { continueAfterFailure = false }
+
+    private func launch(demo: Bool = true, screen: String? = nil) -> XCUIApplication {
+        let app = XCUIApplication()
+        app.launchArguments = ["-uitest"] + (demo ? ["-demo"] : []) + (screen.map { ["-screen", $0] } ?? [])
+        app.launch()
+        return app
+    }
+
+    private func element(_ app: XCUIApplication, _ id: String) -> XCUIElement {
+        app.descendants(matching: .any).matching(identifier: id).firstMatch
+    }
+
+    /// Любой элемент, в подписи которого есть текст (строки-кнопки склеивают подписи детей)
+    private func labeled(_ app: XCUIApplication, _ text: String) -> XCUIElement {
+        app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", text)).firstMatch
+    }
+
+    private func waitGone(_ el: XCUIElement, timeout: TimeInterval = 5) -> Bool {
+        let exp = expectation(for: NSPredicate(format: "exists == false"), evaluatedWith: el)
+        return XCTWaiter().wait(for: [exp], timeout: timeout) == .completed
+    }
+
+    private func assertAlive(_ app: XCUIApplication, _ msg: String) {
+        XCTAssertEqual(app.state, .runningForeground, "приложение упало: \(msg)")
+    }
+
+    // MARK: смоук
+
+    func testAllTabsOpen() {
+        let app = launch()
+        XCTAssertTrue(app.navigationBars["Сейчас"].waitForExistence(timeout: 10))
+        for (tab, title) in [("План", "План"), ("Финансы", "Финансы"), ("Ещё", "Ещё"), ("Сейчас", "Сейчас")] {
+            app.tabBars.buttons[tab].tap()
+            XCTAssertTrue(app.navigationBars[title].waitForExistence(timeout: 5), "вкладка \(tab)")
+        }
+        assertAlive(app, "после обхода вкладок")
+    }
+
+    // MARK: создание
+
+    func testCreateTodoTask() {
+        let app = launch(demo: false)
+        XCTAssertTrue(element(app, "emptyCurrent").waitForExistence(timeout: 10))
+        element(app, "addTask").tap()
+        let title = element(app, "titleField")
+        XCTAssertTrue(title.waitForExistence(timeout: 5))
+        title.tap()
+        title.typeText("Позвонить в банк")
+        element(app, "saveTask").tap()
+        XCTAssertTrue(labeled(app, "Позвонить в банк").waitForExistence(timeout: 5), "задача появилась в «Дальше»")
+        XCTAssertTrue(element(app, "takeButton").exists)
+    }
+
+    func testCreateWithoutTitleShowsError() {
+        let app = launch(demo: false)
+        XCTAssertTrue(element(app, "addTask").waitForExistence(timeout: 10))
+        element(app, "addTask").tap()
+        XCTAssertTrue(element(app, "saveTask").waitForExistence(timeout: 5))
+        element(app, "saveTask").tap()
+        XCTAssertTrue(element(app, "formError").waitForExistence(timeout: 3))
+    }
+
+    func testCreateBacklogTask() {
+        let app = launch(demo: false)
+        XCTAssertTrue(element(app, "addTask").waitForExistence(timeout: 10))
+        element(app, "addTask").tap()
+        let title = element(app, "titleField")
+        XCTAssertTrue(title.waitForExistence(timeout: 5))
+        title.tap()
+        title.typeText("Купить шины")
+        app.segmentedControls.buttons["Бэклог"].tap()
+        element(app, "saveTask").tap()
+        XCTAssertTrue(waitGone(element(app, "saveTask")))
+        element(app, "backlogLink").tap()
+        XCTAssertTrue(labeled(app, "Купить шины").waitForExistence(timeout: 5))
+    }
+
+    // MARK: работа с задачами
+
+    func testCompleteCurrent() {
+        let app = launch()
+        let title = element(app, "currentTitle")
+        XCTAssertTrue(title.waitForExistence(timeout: 10))
+        XCTAssertTrue(element(app, "overdueChip").exists, "демо-задача просрочена")
+        element(app, "currentDone").tap()
+        XCTAssertTrue(element(app, "emptyCurrent").waitForExistence(timeout: 5), "после «Готово» в работе пусто")
+        assertAlive(app, "после завершения")
+    }
+
+    func testTakeWhenBusyAsksAndCompletesCurrent() {
+        let app = launch()
+        XCTAssertTrue(element(app, "currentTitle").waitForExistence(timeout: 10))
+        XCTAssertEqual(element(app, "currentTitle").label, "Разобрать почту за неделю")
+        element(app, "takeButton").tap()                      // первая в «Дальше» — Kafka
+        let done = app.buttons["Готово"].firstMatch
+        let conflictDone = element(app, "conflictDone")
+        XCTAssertTrue(conflictDone.waitForExistence(timeout: 5) || done.waitForExistence(timeout: 1), "спросили про текущую")
+        (conflictDone.exists ? conflictDone : app.sheets.buttons["Готово"].firstMatch).tap()
+        let newTitle = element(app, "currentTitle")
+        let p = NSPredicate(format: "label == %@", "Дописать спецификацию по Kafka-потоку")
+        XCTAssertEqual(XCTWaiter().wait(for: [expectation(for: p, evaluatedWith: newTitle)], timeout: 5), .completed)
+        assertAlive(app, "после смены задачи")
+    }
+
+    func testTakeWhenBusyReturnsCurrentToTodo() {
+        let app = launch()
+        XCTAssertTrue(element(app, "currentTitle").waitForExistence(timeout: 10))
+        element(app, "takeButton").tap()
+        let ret = element(app, "conflictReturn")
+        XCTAssertTrue(ret.waitForExistence(timeout: 5))
+        ret.tap()
+        let save = element(app, "saveReturn")
+        XCTAssertTrue(save.waitForExistence(timeout: 5))
+        save.tap()
+        let p = NSPredicate(format: "label == %@", "Дописать спецификацию по Kafka-потоку")
+        XCTAssertEqual(XCTWaiter().wait(for: [expectation(for: p, evaluatedWith: element(app, "currentTitle"))], timeout: 5), .completed)
+        XCTAssertTrue(labeled(app, "Разобрать почту за неделю").waitForExistence(timeout: 3), "старая вернулась в «Дальше»")
+    }
+
+    func testSnoozeCurrentClearsOverdue() {
+        let app = launch()
+        XCTAssertTrue(element(app, "overdueChip").waitForExistence(timeout: 10))
+        element(app, "currentSnooze").tap()
+        let plus = app.buttons["+1 час"].firstMatch
+        XCTAssertTrue(plus.waitForExistence(timeout: 3))
+        plus.tap()
+        XCTAssertTrue(waitGone(element(app, "overdueChip")), "после сдвига дедлайна уже не просрочено")
+    }
+
+    func testScheduleFromBacklog() {
+        let app = launch(screen: "backlog")
+        let first = element(app, "scheduleButton")
+        XCTAssertTrue(first.waitForExistence(timeout: 10))
+        let before = app.descendants(matching: .any).matching(identifier: "backlogRow").count
+        first.tap()
+        let save = element(app, "saveSchedule")
+        XCTAssertTrue(save.waitForExistence(timeout: 5))
+        save.tap()
+        XCTAssertTrue(waitGone(save))
+        let after = app.descendants(matching: .any).matching(identifier: "backlogRow").count
+        XCTAssertEqual(after, before - 1, "задача ушла из бэклога")
+    }
+
+    func testEditAndDeleteTask() {
+        let app = launch()
+        let row = element(app, "todoRow")
+        XCTAssertTrue(row.waitForExistence(timeout: 10))
+        let before = app.descendants(matching: .any).matching(identifier: "todoRow").count
+        row.tap()
+        let del = element(app, "deleteTask")
+        XCTAssertTrue(del.waitForExistence(timeout: 5))
+        del.tap()
+        let confirm = element(app, "confirmDelete")
+        if confirm.waitForExistence(timeout: 3) { confirm.tap() } else { app.buttons["Удалить"].lastMatch.tap() }
+        let p = NSPredicate(format: "count == %d", before - 1)
+        let rows = app.descendants(matching: .any).matching(identifier: "todoRow")
+        XCTAssertEqual(XCTWaiter().wait(for: [expectation(for: p, evaluatedWith: rows)], timeout: 5), .completed)
+    }
+
+    // MARK: план
+
+    func testPlanMonthTapOpensWeek() {
+        let app = launch(screen: "month")
+        XCTAssertTrue(element(app, "monthTitle").waitForExistence(timeout: 10))
+        let day = element(app, "mday-15")
+        XCTAssertTrue(day.waitForExistence(timeout: 5))
+        day.tap()
+        XCTAssertTrue(element(app, "weekTitle").waitForExistence(timeout: 5), "переключилось на неделю")
+        let header = element(app, "dayHeader")
+        XCTAssertTrue(header.waitForExistence(timeout: 3))
+        XCTAssertTrue(element(app, "day-15").exists, "в полосе — неделя с 15-м")
+    }
+
+    func testPlanWeekNavigation() {
+        let app = launch(screen: "week")
+        let title = element(app, "weekTitle")
+        XCTAssertTrue(title.waitForExistence(timeout: 10))
+        let first = title.label
+        element(app, "nextWeek").tap()
+        XCTAssertNotEqual(title.label, first)
+        element(app, "prevWeek").tap()
+        XCTAssertEqual(title.label, first)
+    }
+
+    // MARK: ещё
+
+    func testMoreScreen() {
+        let app = launch(screen: "more")
+        XCTAssertTrue(element(app, "copyInstruction").waitForExistence(timeout: 10))
+        element(app, "copyInstruction").tap()
+        XCTAssertTrue(app.buttons["Скопировано"].waitForExistence(timeout: 3))
+        XCTAssertTrue(element(app, "plannedCount").exists)
+        element(app, "archiveLink").tap()
+        XCTAssertTrue(app.navigationBars["Архив"].waitForExistence(timeout: 5))
+        XCTAssertTrue(labeled(app, "Переподписать приложения").waitForExistence(timeout: 3), "закрытая больше суток назад — в архиве")
+    }
+
+    func testTestTaskCreated() {
+        let app = launch(demo: false, screen: "more")
+        let btn = element(app, "testTask")
+        XCTAssertTrue(btn.waitForExistence(timeout: 10))
+        btn.tap()
+        let ok = app.alerts.buttons["Ок"]
+        XCTAssertTrue(ok.waitForExistence(timeout: 5))
+        ok.tap()
+        app.tabBars.buttons["Сейчас"].tap()
+        XCTAssertTrue(labeled(app, "Тестовая задача").waitForExistence(timeout: 5))
+    }
+}
+
+private extension XCUIElementQuery {
+    var lastMatch: XCUIElement { element(boundBy: count - 1) }
+}

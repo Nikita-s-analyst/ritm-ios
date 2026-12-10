@@ -1,0 +1,445 @@
+import XCTest
+@testable import Ritm
+
+/// Общие помощники: московское время, фиксированные даты
+enum T {
+    static var cal: Calendar {
+        var c = RitmCalendar.calendar
+        c.timeZone = RitmCalendar.moscow
+        return c
+    }
+
+    /// 2026-12-10 (четверг) в hh:mm по Москве + смещение дней
+    static func at(_ h: Int, _ m: Int = 0, day: Int = 0) -> Date {
+        var c = DateComponents()
+        c.year = 2026; c.month = 12; c.day = 10 + day; c.hour = h; c.minute = m
+        return cal.date(from: c)!
+    }
+
+    static func todo(_ title: String = "Задача", start: Date, due: Date, created: Date = at(9)) -> TaskSnapshot {
+        TaskSnapshot(title: title, status: .todo, startAt: start, dueAt: due, createdAt: created)
+    }
+
+    static func doing(_ title: String = "В работе", start: Date, due: Date) -> TaskSnapshot {
+        TaskSnapshot(title: title, status: .doing, startAt: start, dueAt: due, takenAt: start, createdAt: at(8))
+    }
+}
+
+final class RulesTests: XCTestCase {
+    func testValidateRequiresTimesForTodo() {
+        let t = TaskSnapshot(title: "А", status: .todo)
+        XCTAssertThrowsError(try TaskRules.validate(t)) { XCTAssertEqual($0 as? RuleError, .timesRequired) }
+    }
+
+    func testValidateDueAfterStart() {
+        let t = T.todo(start: T.at(15), due: T.at(15))
+        XCTAssertThrowsError(try TaskRules.validate(t)) { XCTAssertEqual($0 as? RuleError, .dueNotAfterStart) }
+    }
+
+    func testValidateEmptyTitle() {
+        let t = TaskSnapshot(title: "   ", status: .backlog)
+        XCTAssertThrowsError(try TaskRules.validate(t)) { XCTAssertEqual($0 as? RuleError, .emptyTitle) }
+    }
+
+    func testSoftOnlyForBacklog() {
+        var t = T.todo(start: T.at(15), due: T.at(16))
+        t.soft = .week(containing: T.at(12), T.cal)
+        XCTAssertThrowsError(try TaskRules.validate(t)) { XCTAssertEqual($0 as? RuleError, .softOnlyForBacklog) }
+    }
+
+    func testTakeWhenFree() throws {
+        let t = T.todo(start: T.at(15), due: T.at(16))
+        let n = try TaskRules.take(t, all: [t], now: T.at(15, 2))
+        XCTAssertEqual(n.status, .doing)
+        XCTAssertEqual(n.takenAt, T.at(15, 2))
+        XCTAssertEqual(n.dueAt, T.at(16), "дедлайн не меняется")
+    }
+
+    func testOnlyOneInProgress() {
+        let cur = T.doing(start: T.at(14), due: T.at(15))
+        let t = T.todo(start: T.at(15), due: T.at(16))
+        XCTAssertThrowsError(try TaskRules.take(t, all: [cur, t], now: T.at(15))) {
+            XCTAssertEqual($0 as? RuleError, .anotherInProgress(cur.id))
+        }
+    }
+
+    func testTakeOnlyFromTodo() {
+        let b = TaskSnapshot(title: "Б", status: .backlog)
+        XCTAssertThrowsError(try TaskRules.take(b, all: [b]))
+    }
+
+    func testComplete() throws {
+        let cur = T.doing(start: T.at(14), due: T.at(15))
+        let n = try TaskRules.complete(cur, now: T.at(14, 30))
+        XCTAssertEqual(n.status, .done)
+        XCTAssertEqual(n.completedAt, T.at(14, 30))
+    }
+
+    func testReturnToTodoKeepsDuration() throws {
+        let cur = T.doing(start: T.at(14), due: T.at(14, 40))
+        let n = try TaskRules.returnToTodo(cur, newStart: T.at(18), now: T.at(15))
+        XCTAssertEqual(n.status, .todo)
+        XCTAssertEqual(n.startAt, T.at(18))
+        XCTAssertEqual(n.dueAt, T.at(18, 40))
+        XCTAssertNil(n.takenAt)
+    }
+
+    func testSnoozeTodoShiftsBothFromNow() throws {
+        // начать было в 15:00, сейчас 15:10 — «+15 минут» = начать в 15:25, длительность 1 ч сохраняется
+        let t = T.todo(start: T.at(15), due: T.at(16))
+        let n = try TaskRules.snooze(t, by: 15 * 60, now: T.at(15, 10))
+        XCTAssertEqual(n.startAt, T.at(15, 25))
+        XCTAssertEqual(n.dueAt, T.at(16, 25))
+    }
+
+    func testSnoozeTodoInFutureShiftsFromStart() throws {
+        let t = T.todo(start: T.at(15), due: T.at(16))
+        let n = try TaskRules.snooze(t, by: 3600, now: T.at(12))
+        XCTAssertEqual(n.startAt, T.at(16))
+        XCTAssertEqual(n.dueAt, T.at(17))
+    }
+
+    func testSnoozeDoingShiftsOnlyDue() throws {
+        let cur = T.doing(start: T.at(14), due: T.at(14, 40))
+        let n = try TaskRules.snooze(cur, by: 15 * 60, now: T.at(15, 3))
+        XCTAssertEqual(n.startAt, T.at(14))
+        XCTAssertEqual(n.dueAt, T.at(15, 18))
+    }
+
+    func testScheduleFromBacklogClearsSoft() throws {
+        let b = TaskSnapshot(title: "Б", status: .backlog, soft: .week(containing: T.at(12), T.cal))
+        let n = try TaskRules.schedule(b, start: T.at(18), due: T.at(19))
+        XCTAssertEqual(n.status, .todo)
+        XCTAssertNil(n.soft)
+    }
+
+    func testToBacklogClearsTimes() {
+        let t = T.todo(start: T.at(15), due: T.at(16))
+        let n = TaskRules.toBacklog(t, soft: nil)
+        XCTAssertNil(n.startAt)
+        XCTAssertNil(n.dueAt)
+        XCTAssertEqual(n.status, .backlog)
+    }
+
+    func testArchiveAfter24h() {
+        var t = TaskSnapshot(title: "Г", status: .done, completedAt: T.at(12))
+        XCTAssertFalse(t.isArchived(now: T.at(11, 59, day: 1)))
+        XCTAssertTrue(t.isArchived(now: T.at(12, 0, day: 1)))
+        t.status = .todo
+        XCTAssertFalse(t.isArchived(now: T.at(12, day: 5)))
+    }
+
+    func testDefaultTimesNextHour() {
+        let (s, d) = TaskRules.defaultTimes(now: T.at(14, 25), T.cal)
+        XCTAssertEqual(s, T.at(15))
+        XCTAssertEqual(d, T.at(16))
+    }
+}
+
+final class SoftPeriodTests: XCTestCase {
+    func testWeekStartsMonday() {
+        let w = SoftPeriod.week(containing: T.at(12), T.cal)   // четверг 10 декабря
+        XCTAssertEqual(T.cal.component(.day, from: w.start), 7)
+        XCTAssertEqual(RitmCalendar.weekdayIndex(w.start, T.cal), 0)
+    }
+
+    func testLabels() {
+        let now = T.at(12)
+        XCTAssertEqual(SoftPeriod.week(containing: now, T.cal).label(now: now, T.cal), "эта неделя")
+        XCTAssertEqual(SoftPeriod.week(containing: T.at(12, day: 7), T.cal).label(now: now, T.cal), "след. неделя")
+        XCTAssertEqual(SoftPeriod.month(containing: now, T.cal).label(now: now, T.cal), "декабрь")
+        XCTAssertEqual(SoftPeriod.month(containing: T.at(12, day: 30), T.cal).label(now: now, T.cal), "январь 2027")
+    }
+
+    func testPeriodDoesNotDriftWithTime() {
+        // «эта неделя» сохранена как дата: через неделю это уже «прошлая неделя»
+        let soft = SoftPeriod.week(containing: T.at(12), T.cal)
+        XCTAssertEqual(soft.label(now: T.at(12, day: 7), T.cal), "прошлая неделя")
+        XCTAssertTrue(soft.isPast(now: T.at(12, day: 7), T.cal))
+    }
+}
+
+final class QuietHoursTests: XCTestCase {
+    let q = QuietHours()
+
+    func testQuietAtNight() {
+        XCTAssertTrue(q.isQuiet(T.at(0, 0)))
+        XCTAssertTrue(q.isQuiet(T.at(7, 59)))
+        XCTAssertFalse(q.isQuiet(T.at(8, 0)))
+        XCTAssertFalse(q.isQuiet(T.at(23, 59)))
+    }
+
+    func testNextAllowedIs8am() {
+        XCTAssertEqual(q.nextAllowed(after: T.at(3, 15)), T.at(8))
+        XCTAssertEqual(q.nextAllowed(after: T.at(12)), T.at(12))
+    }
+}
+
+final class NagPlannerTests: XCTestCase {
+    let planner = NagPlanner()
+
+    func testNoTasksNoNags() {
+        XCTAssertTrue(planner.plan(tasks: [], now: T.at(12)).isEmpty)
+        let b = TaskSnapshot(title: "Б", status: .backlog)
+        XCTAssertTrue(planner.plan(tasks: [b], now: T.at(12)).isEmpty, "бэклог не пинает")
+    }
+
+    func testEveryMinuteFromStart() {
+        let t = T.todo(start: T.at(15), due: T.at(17))
+        let nags = planner.plan(tasks: [t], now: T.at(14, 30))
+        XCTAssertEqual(nags.count, 60)
+        XCTAssertEqual(nags.first?.fireDate, T.at(15))
+        XCTAssertEqual(nags[1].fireDate, T.at(15, 1))
+        XCTAssertEqual(nags.last?.fireDate, T.at(15, 59))
+        XCTAssertTrue(nags.allSatisfy { $0.kind == .start && $0.taskID == t.id })
+        XCTAssertTrue(nags.last!.isLastInQueue, "очередь обрезана — последний просит открыть приложение")
+        XCTAssertFalse(nags[0].isLastInQueue)
+    }
+
+    func testAlreadyBurningStartsNextMinute() {
+        let t = T.todo(start: T.at(15), due: T.at(17))
+        let nags = planner.plan(tasks: [t], now: T.at(15, 10, day: 0).addingTimeInterval(20))
+        XCTAssertEqual(nags.first?.fireDate, T.at(15, 11))
+    }
+
+    func testCapacityRespected() {
+        var p = planner
+        p.capacity = 5
+        let t = T.todo(start: T.at(15), due: T.at(17))
+        XCTAssertEqual(p.plan(tasks: [t], now: T.at(14)).count, 5)
+    }
+
+    func testDoingNotOverdueDoesNotNag() {
+        let cur = T.doing(start: T.at(14), due: T.at(16))
+        let nags = planner.plan(tasks: [cur], now: T.at(14, 30))
+        XCTAssertEqual(nags.first?.fireDate, T.at(16), "пинки только после дедлайна")
+        XCTAssertEqual(nags.first?.kind, .overdue)
+    }
+
+    func testOverdueHasPriority() {
+        let cur = T.doing(start: T.at(14), due: T.at(15))
+        let t = T.todo("Следующая", start: T.at(15), due: T.at(16))
+        let nags = planner.plan(tasks: [cur, t], now: T.at(15, 5))
+        XCTAssertEqual(nags.first?.taskID, cur.id)
+        XCTAssertEqual(nags.first?.othersCount, 1)
+        XCTAssertEqual(nags.first?.kind, .overdue)
+    }
+
+    func testEarliestStartFirst() {
+        let a = T.todo("A", start: T.at(15, 10), due: T.at(16))
+        let b = T.todo("B", start: T.at(15), due: T.at(16))
+        let nags = planner.plan(tasks: [a, b], now: T.at(15, 20))
+        XCTAssertEqual(nags.first?.taskID, b.id)
+    }
+
+    func testTakeNeedsAppWhenAnotherDoing() {
+        let cur = T.doing(start: T.at(14), due: T.at(18))
+        let t = T.todo(start: T.at(15), due: T.at(16))
+        let nags = planner.plan(tasks: [cur, t], now: T.at(15, 30))
+        XCTAssertEqual(nags.first?.taskID, t.id)
+        XCTAssertTrue(nags.first!.takeNeedsApp)
+        let alone = planner.plan(tasks: [t], now: T.at(15, 30))
+        XCTAssertFalse(alone.first!.takeNeedsApp)
+    }
+
+    func testQuietHoursSkipped() {
+        // начать в 23:30 — пинки до 23:59, ночью тишина, с 08:00 снова
+        let t = T.todo(start: T.at(23, 30), due: T.at(23, 50))
+        let nags = planner.plan(tasks: [t], now: T.at(23))
+        XCTAssertEqual(nags.count, 60)
+        XCTAssertEqual(nags[29].fireDate, T.at(23, 59))
+        XCTAssertEqual(nags[30].fireDate, T.at(8, 0, day: 1))
+        XCTAssertFalse(nags.contains { QuietHours().isQuiet($0.fireDate) })
+    }
+
+    func testStartAtNightFirstNagAt8() {
+        let t = T.todo(start: T.at(2, day: 1), due: T.at(3, day: 1))
+        let nags = planner.plan(tasks: [t], now: T.at(22))
+        XCTAssertEqual(nags.first?.fireDate, T.at(8, day: 1))
+    }
+
+    func testJumpsOverGaps() {
+        // две задачи далеко друг от друга, capacity больше пинков первой нет — проверяем, что вторая найдена
+        var p = planner
+        p.capacity = 60
+        let a = T.todo("A", start: T.at(10), due: T.at(11))
+        let nags = p.plan(tasks: [a], now: T.at(9))
+        XCTAssertEqual(nags.first?.fireDate, T.at(10))
+        let b = T.todo("B", start: T.at(10, day: 3), due: T.at(11, day: 3))
+        let nb = p.plan(tasks: [b], now: T.at(9))
+        XCTAssertEqual(nb.first?.fireDate, T.at(10, day: 3))
+    }
+
+    func testDoneTasksIgnored() {
+        let d = TaskSnapshot(title: "Г", status: .done, startAt: T.at(10), dueAt: T.at(11), completedAt: T.at(11))
+        XCTAssertTrue(planner.plan(tasks: [d], now: T.at(12)).isEmpty)
+    }
+
+    func testTexts() {
+        let cur = T.doing("Почта", start: T.at(14), due: T.at(14, 40))
+        let other = T.todo("Kafka", start: T.at(15), due: T.at(16))
+        let nag = planner.plan(tasks: [cur, other], now: T.at(15, 2)).first!
+        XCTAssertEqual(NagText.title(nag), "Время вышло · 23 мин")
+        XCTAssertEqual(NagText.body(nag, T.cal), "Почта. Закончить было к 14:40 · и ещё 1 горят")
+        XCTAssertEqual(NagText.minutesText(65), "1 ч 5 мин")
+        XCTAssertEqual(NagText.minutesText(120), "2 ч")
+    }
+}
+
+final class ImportTests: XCTestCase {
+    func json(_ s: String) -> Data { Data(s.utf8) }
+
+    func testValidMerge() throws {
+        let data = json("""
+        {"schema":1,"mode":"merge","tasks":[
+          {"title":"Kafka","status":"todo","startAt":"2026-12-11T15:00:00+03:00","dueAt":"2026-12-11T17:30:00+03:00"},
+          {"title":"Стоматолог","status":"backlog","soft":{"kind":"week","start":"2026-12-14"}},
+          {"title":"Подарки","status":"backlog","soft":{"kind":"month","start":"2026-12-01"}}
+        ]}
+        """)
+        let plan = try TaskImporter.plan(data, existing: [], now: T.at(12), T.cal).get()
+        XCTAssertEqual(plan.newCount, 3)
+        XCTAssertEqual(plan.upserts[0].startAt, T.at(15, day: 1))
+        XCTAssertEqual(plan.upserts[1].soft?.kind, .week)
+        XCTAssertEqual(plan.upserts[2].soft?.start, T.cal.date(from: DateComponents(year: 2026, month: 12, day: 1)))
+    }
+
+    func testDefaultModeIsMerge() throws {
+        let plan = try TaskImporter.plan(json(#"{"schema":1,"tasks":[{"title":"А","status":"backlog"}]}"#), existing: []).get()
+        XCTAssertEqual(plan.mode, .merge)
+    }
+
+    func testUpdateById() throws {
+        let existing = TaskSnapshot(title: "Старое", notes: "заметка", status: .backlog, createdAt: T.at(8))
+        let data = json(#"{"schema":1,"tasks":[{"id":"\#(existing.id.uuidString)","title":"Новое","status":"backlog"}]}"#)
+        let plan = try TaskImporter.plan(data, existing: [existing]).get()
+        XCTAssertEqual(plan.updatedCount, 1)
+        XCTAssertEqual(plan.newCount, 0)
+        XCTAssertEqual(plan.upserts[0].id, existing.id)
+        XCTAssertEqual(plan.upserts[0].title, "Новое")
+        XCTAssertEqual(plan.upserts[0].notes, "заметка", "notes не указан — сохраняется старый")
+        XCTAssertEqual(plan.upserts[0].createdAt, T.at(8))
+    }
+
+    func testTimeWithoutZoneRejected() {
+        let data = json(#"{"schema":1,"tasks":[{"title":"А","status":"todo","startAt":"2026-12-11T15:00:00","dueAt":"2026-12-11T16:00:00+03:00"}]}"#)
+        guard case .failure(let f) = TaskImporter.plan(data, existing: []) else { return XCTFail("должно упасть") }
+        XCTAssertTrue(f.messages.contains { $0.contains("startAt") }, f.messages.joined())
+    }
+
+    func testTodoNeedsTimes() {
+        let data = json(#"{"schema":1,"tasks":[{"title":"А","status":"todo"}]}"#)
+        guard case .failure(let f) = TaskImporter.plan(data, existing: []) else { return XCTFail() }
+        XCTAssertTrue(f.messages[0].contains("startAt и dueAt"))
+    }
+
+    func testAtomicOnAnyError() {
+        let data = json(#"{"schema":1,"tasks":[{"title":"Хорошая","status":"backlog"},{"title":"","status":"backlog"}]}"#)
+        guard case .failure(let f) = TaskImporter.plan(data, existing: []) else { return XCTFail("одна ошибка — ничего не импортируем") }
+        XCTAssertTrue(f.messages[0].hasPrefix("Задача 2"))
+    }
+
+    func testSoftWeekMustBeMonday() {
+        let data = json(#"{"schema":1,"tasks":[{"title":"А","status":"backlog","soft":{"kind":"week","start":"2026-12-15"}}]}"#)
+        guard case .failure(let f) = TaskImporter.plan(data, existing: [], now: T.at(12), T.cal) else { return XCTFail() }
+        XCTAssertTrue(f.messages[0].contains("понедельником"))
+    }
+
+    func testSoftOnlyBacklog() {
+        let data = json(#"{"schema":1,"tasks":[{"title":"А","status":"todo","startAt":"2026-12-11T15:00:00+03:00","dueAt":"2026-12-11T16:00:00+03:00","soft":{"kind":"week","start":"2026-12-14"}}]}"#)
+        guard case .failure = TaskImporter.plan(data, existing: [], now: T.at(12), T.cal) else { return XCTFail() }
+    }
+
+    func testTwoDoingRejected() {
+        let cur = T.doing(start: T.at(14), due: T.at(15))
+        let data = json(#"{"schema":1,"tasks":[{"title":"А","status":"doing","startAt":"2026-12-11T15:00:00+03:00","dueAt":"2026-12-11T16:00:00+03:00"}]}"#)
+        guard case .failure(let f) = TaskImporter.plan(data, existing: [cur]) else { return XCTFail() }
+        XCTAssertTrue(f.messages[0].contains("в работе"))
+        // в режиме replace текущая задача удаляется — значит можно
+        let replace = json(#"{"schema":1,"mode":"replace","tasks":[{"title":"А","status":"doing","startAt":"2026-12-11T15:00:00+03:00","dueAt":"2026-12-11T16:00:00+03:00"}]}"#)
+        XCTAssertNoThrow(try TaskImporter.plan(replace, existing: [cur]).get())
+    }
+
+    func testBadModeAndSchema() {
+        guard case .failure = TaskImporter.plan(json(#"{"schema":1,"mode":"upsert","tasks":[{"title":"А","status":"backlog"}]}"#), existing: []) else { return XCTFail() }
+        guard case .failure = TaskImporter.plan(json(#"{"schema":2,"tasks":[{"title":"А","status":"backlog"}]}"#), existing: []) else { return XCTFail() }
+        guard case .failure = TaskImporter.plan(json("не json"), existing: []) else { return XCTFail() }
+    }
+
+    func testExportRoundTrip() throws {
+        let tasks = [
+            T.todo("Kafka", start: T.at(15), due: T.at(16)),
+            TaskSnapshot(title: "Стоматолог", status: .backlog, soft: .week(containing: T.at(12, day: 7), T.cal), createdAt: T.at(9, 1)),
+            TaskSnapshot(title: "Готово", status: .done, startAt: T.at(10), dueAt: T.at(11), takenAt: T.at(10), completedAt: T.at(10, 30), createdAt: T.at(9, 2))
+        ]
+        let data = try TaskExporter.export(tasks, timeZone: RitmCalendar.moscow)
+        let text = String(decoding: data, as: UTF8.self)
+        XCTAssertTrue(text.contains("2026-12-10T15:00:00+03:00"), text)
+        XCTAssertTrue(text.contains("\"start\" : \"2026-12-14\""), text)
+        let plan = try TaskImporter.plan(data, existing: tasks, now: T.at(12), T.cal).get()
+        XCTAssertEqual(plan.updatedCount, 3)
+        XCTAssertEqual(plan.upserts.map(\.title), ["Kafka", "Стоматолог", "Готово"])
+        XCTAssertEqual(plan.upserts[1].soft, tasks[1].soft)
+        XCTAssertEqual(plan.upserts[2].completedAt, T.at(10, 30))
+    }
+
+    func testDocsExampleIsValid() throws {
+        // пример из docs/import-format.md лежит в бандле тестов как import-example.json
+        let url = try XCTUnwrap(Bundle(for: ImportTests.self).url(forResource: "import-example", withExtension: "json"))
+        let plan = try TaskImporter.plan(Data(contentsOf: url), existing: []).get()
+        XCTAssertEqual(plan.upserts.count, 3)
+    }
+}
+
+final class PlanMathTests: XCTestCase {
+    func testMonthGridDecember2026() {
+        let m = RitmCalendar.startOfMonth(T.at(12), T.cal)
+        let grid = PlanMath.monthGrid(m, T.cal)
+        XCTAssertEqual(grid.count % 7, 0)
+        XCTAssertNil(grid[0], "1 декабря 2026 — вторник, понедельник пустой")
+        XCTAssertEqual(T.cal.component(.day, from: grid[1]!), 1)
+        XCTAssertEqual(grid.compactMap { $0 }.count, 31)
+    }
+
+    func testCountsAndSoft() {
+        let cal = T.cal
+        let tasks = [
+            T.todo(start: T.at(15), due: T.at(16)),
+            T.todo(start: T.at(18), due: T.at(19)),
+            T.todo(start: T.at(10, day: 1), due: T.at(11, day: 1)),
+            TaskSnapshot(title: "Б1", status: .backlog, soft: .week(containing: T.at(12), cal)),
+            TaskSnapshot(title: "Б2", status: .backlog, soft: .month(containing: T.at(12), cal)),
+            TaskSnapshot(title: "Б3", status: .backlog)
+        ]
+        XCTAssertEqual(PlanMath.count(on: T.at(0), tasks, cal), 2)
+        XCTAssertEqual(PlanMath.count(on: T.at(0, day: 1), tasks, cal), 1)
+        let week = RitmCalendar.startOfWeek(T.at(12), cal)
+        XCTAssertEqual(PlanMath.softForWeek(week, tasks, cal).map(\.title), ["Б1"])
+        let month = RitmCalendar.startOfMonth(T.at(12), cal)
+        XCTAssertEqual(Set(PlanMath.softForMonth(month, tasks, cal).map(\.title)), ["Б1", "Б2"])
+    }
+
+    func testWeekTitle() {
+        XCTAssertEqual(PlanMath.weekTitle(RitmCalendar.startOfWeek(T.at(12), T.cal), T.cal), "7–13 декабря")
+        XCTAssertEqual(PlanMath.weekTitle(RitmCalendar.startOfWeek(T.at(12, day: 21), T.cal), T.cal), "28 декабря – 3 января")
+    }
+}
+
+final class SigningTests: XCTestCase {
+    func testParseProvision() {
+        let plist = """
+        <?xml version="1.0" encoding="UTF-8"?><plist version="1.0"><dict><key>ExpirationDate</key><date>2026-12-17T09:00:00Z</date></dict></plist>
+        """
+        let data = Data([0x30, 0x82]) + Data(plist.utf8) + Data([0x00, 0x01])
+        let d = Signing.expirationDate(fromProvision: data)
+        XCTAssertEqual(d, ISO8601DateFormatter().date(from: "2026-12-17T09:00:00Z"))
+    }
+
+    func testReminderAndWarning() {
+        let expiry = T.at(12, day: 7)
+        XCTAssertEqual(Signing.reminderDate(for: expiry, now: T.at(12), T.cal), T.at(10, day: 6))
+        XCTAssertNil(Signing.reminderDate(for: expiry, now: T.at(11, day: 6), T.cal))
+        XCTAssertFalse(Signing.shouldWarn(expiry, now: T.at(12), T.cal))
+        XCTAssertTrue(Signing.shouldWarn(expiry, now: T.at(12, day: 5), T.cal))
+    }
+}

@@ -1,0 +1,8 @@
+*.xcodeproj/
+build/
+Payload/
+*.ipa
+shots/
+*.log
+xcode-version.txt
+status.txt

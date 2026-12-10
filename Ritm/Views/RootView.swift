@@ -1,0 +1,75 @@
+import SwiftUI
+import SwiftData
+
+enum AppTab: Hashable {
+    case now, plan, finance, more
+
+    static var initial: AppTab {
+        switch LaunchArgs.screen {
+        case "week", "month": return .plan
+        case "finance": return .finance
+        case "more", "archive": return .more
+        default: return .now
+        }
+    }
+}
+
+struct RootView: View {
+    @EnvironmentObject private var store: TaskStore
+    @EnvironmentObject private var notifications: NotificationManager
+    @Environment(\.scenePhase) private var phase
+    @State private var tab = AppTab.initial
+    @State private var newTask = LaunchArgs.screen == "form"
+
+    var body: some View {
+        TabView(selection: $tab) {
+            Tab("Сейчас", systemImage: "clock", value: AppTab.now) {
+                NowView(newTask: $newTask)
+            }
+            Tab("План", systemImage: "calendar", value: AppTab.plan) {
+                PlanView(newTask: $newTask)
+            }
+            Tab("Финансы", systemImage: "creditcard", value: AppTab.finance) {
+                FinanceStubView()
+            }
+            Tab("Ещё", systemImage: "ellipsis", value: AppTab.more) {
+                MoreView()
+            }
+        }
+        .sheet(isPresented: $newTask) {
+            TaskFormView(mode: .create)
+        }
+        .onChange(of: phase) { _, p in
+            guard p == .active else { return }
+            store.refresh()
+            notifications.reschedule(store.snapshots())
+        }
+        .onChange(of: notifications.pendingConflictTaskID) { _, id in
+            if id != nil { tab = .now }
+        }
+        .task {
+            await notifications.requestAuthorization()
+            notifications.reschedule(store.snapshots())
+        }
+    }
+}
+
+struct FinanceStubView: View {
+    var body: some View {
+        NavigationStack {
+            ContentUnavailableView("Финансы появятся позже", systemImage: "creditcard",
+                                   description: Text("Сначала доводим до ума задачи"))
+                .navigationTitle("Финансы")
+        }
+    }
+}
+
+/// Кнопка «+» в панели навигации
+struct AddTaskButton: View {
+    @Binding var newTask: Bool
+    var body: some View {
+        Button { newTask = true } label: { Image(systemName: "plus") }
+            .accessibilityIdentifier("addTask")
+            .accessibilityLabel("Новая задача")
+    }
+}

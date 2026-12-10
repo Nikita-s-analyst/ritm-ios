@@ -1,0 +1,97 @@
+import SwiftUI
+import SwiftData
+
+/// Параметры запуска для UI-тестов и скриншотов в CI:
+///   -uitest     — база только в памяти, уведомления выключены
+///   -demo       — загрузить демо-задачи
+///   -screen X   — now | backlog | done | week | month | finance | more | form
+enum LaunchArgs {
+    static let args = ProcessInfo.processInfo.arguments
+    static var isUITest: Bool { args.contains("-uitest") }
+    static var demo: Bool { args.contains("-demo") }
+    static var screen: String? {
+        guard let i = args.firstIndex(of: "-screen"), i + 1 < args.count else { return nil }
+        return args[i + 1]
+    }
+}
+
+/// Общие объекты приложения. Создаются один раз — и при обычном запуске,
+/// и когда iOS будит приложение в фоне ради кнопки в уведомлении.
+@MainActor
+final class AppEnv {
+    static let shared = AppEnv()
+
+    let container: ModelContainer
+    let store: TaskStore
+
+    private init() {
+        do {
+            container = try Persistence.makeContainer(inMemory: LaunchArgs.isUITest)
+        } catch {
+            fatalError("База не открылась: \(error)")
+        }
+        store = TaskStore(context: container.mainContext)
+        let notifications = NotificationManager.shared
+        notifications.enabled = !LaunchArgs.isUITest
+        notifications.store = store
+        store.onChange = { notifications.reschedule($0) }
+        if LaunchArgs.demo { DemoData.seed(store) }
+    }
+}
+
+@main
+struct RitmApp: App {
+    @UIApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
+
+    var body: some Scene {
+        WindowGroup {
+            RootView()
+                .environmentObject(AppEnv.shared.store)
+                .environmentObject(NotificationManager.shared)
+                .modelContainer(AppEnv.shared.container)
+                .preferredColorScheme(.dark)
+                .tint(Theme.accent)
+        }
+    }
+}
+
+/// Демо-задачи для скриншотов, UI-тестов и первого знакомства. Время — относительно «сейчас».
+enum DemoData {
+    @MainActor
+    static func seed(_ store: TaskStore, now: Date = .now) {
+        let cal = RitmCalendar.calendar
+        let m: (Double) -> Date = { now.addingTimeInterval($0 * 60) }
+        let day: (Int, Int, Int) -> Date = { d, h, min in
+            let base = cal.date(byAdding: .day, value: d, to: cal.startOfDay(for: now))!
+            return cal.date(bySettingHour: h, minute: min, second: 0, of: base)!
+        }
+        let tasks: [TaskSnapshot] = [
+            TaskSnapshot(title: "Разобрать почту за неделю", status: .doing,
+                         startAt: m(-60), dueAt: m(-23), takenAt: m(-50), createdAt: m(-300)),
+            TaskSnapshot(title: "Дописать спецификацию по Kafka-потоку", notes: "Топик реализаций, поля из постановки",
+                         status: .todo, startAt: m(-3), dueAt: m(147), createdAt: m(-290)),
+            TaskSnapshot(title: "Созвон с 1С-аналитиком", status: .todo, startAt: m(180), dueAt: m(210), createdAt: m(-280)),
+            TaskSnapshot(title: "Оплатить интернет", status: .todo, startAt: day(1, 10, 0), dueAt: day(1, 10, 15), createdAt: m(-270)),
+            TaskSnapshot(title: "Тренировка: тяжёлая неделя", status: .todo, startAt: day(2, 19, 0), dueAt: day(2, 20, 30), createdAt: m(-260)),
+            TaskSnapshot(title: "Сдать отчёт заказчику", status: .todo, startAt: day(4, 12, 0), dueAt: day(4, 14, 0), createdAt: m(-250)),
+            TaskSnapshot(title: "Записаться к стоматологу", status: .backlog, soft: .week(containing: now), createdAt: m(-240)),
+            TaskSnapshot(title: "Купить подарки к Новому году", status: .backlog,
+                         soft: .week(containing: cal.date(byAdding: .day, value: 7, to: now)!), createdAt: m(-230)),
+            TaskSnapshot(title: "Выбрать курс английского", status: .backlog, soft: .month(containing: now), createdAt: m(-220)),
+            TaskSnapshot(title: "Разобраться со SwiftData", status: .backlog, createdAt: m(-210)),
+            TaskSnapshot(title: "Сделать бэкап фитнес-трекера", status: .done, startAt: m(-240), dueAt: m(-200),
+                         takenAt: m(-235), completedAt: m(-180), createdAt: m(-400)),
+            TaskSnapshot(title: "Переподписать приложения", status: .done, startAt: m(-1900), dueAt: m(-1880),
+                         takenAt: m(-1895), completedAt: m(-1870), createdAt: m(-2000))
+        ]
+        for t in tasks {
+            if t.status == .doing {
+                store.context.insert(TaskItem(t, isDemo: true))
+            } else {
+                _ = try? store.create(t, isDemo: true)
+            }
+        }
+        try? store.context.save()
+        store.refresh()
+    }
+}

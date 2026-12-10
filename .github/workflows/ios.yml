@@ -1,0 +1,120 @@
+name: iOS
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: ios-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    # образ с Xcode 27 и iOS 27 SDK (Apple Silicon)
+    runs-on: xcode-27
+    timeout-minutes: 60
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Xcode
+        run: |
+          ls -d /Applications/Xcode*.app || true
+          XC=$(ls -d /Applications/Xcode_27*.app 2>/dev/null | grep -v -i beta | sort -V | tail -1)
+          if [ -n "$XC" ]; then sudo xcode-select -s "$XC"; fi
+          xcodebuild -version | tee xcode-version.txt
+          xcrun simctl list runtimes | tee -a xcode-version.txt
+
+      - name: Tools
+        run: |
+          which xcodegen || brew install xcodegen
+          which xcbeautify || brew install xcbeautify
+          xcodegen generate
+
+      - name: Pick simulator
+        run: |
+          UDID=$(xcrun simctl list devices available -j | python3 -c '
+          import json,sys,re
+          d=json.load(sys.stdin)["devices"]
+          best=None
+          for rt,devs in d.items():
+              if "iOS" not in rt: continue
+              v=tuple(int(x) for x in re.findall(r"\d+", rt.split("iOS")[-1])[:2])
+              for x in devs:
+                  if not x["name"].startswith("iPhone"): continue
+                  score=(v, "Pro" in x["name"] and "Max" not in x["name"], x["name"])
+                  if best is None or score>best[0]: best=(score,x["udid"],x["name"])
+          print(best[1])
+          ')
+          echo "UDID=$UDID" >> $GITHUB_ENV
+          xcrun simctl list devices | grep "$UDID" | tee -a xcode-version.txt
+
+      - name: Build for testing
+        run: |
+          set -o pipefail
+          xcodebuild build-for-testing -project Ritm.xcodeproj -scheme Ritm \
+            -destination "id=$UDID" -derivedDataPath build/sim \
+            CURRENT_PROJECT_VERSION=${{ github.run_number }} \
+            2>&1 | tee build-sim.log | xcbeautify --renderer github-actions
+
+      - name: Warm up simulator
+        run: |
+          xcrun simctl boot "$UDID" 2>/dev/null || true
+          xcrun simctl bootstatus "$UDID" -b
+          xcrun simctl spawn "$UDID" defaults write com.apple.Preferences AppleLanguages -array ru || true
+          APP=$(find build/sim -path "*Debug-iphonesimulator/Ritm.app" -type d | head -1)
+          xcrun simctl install "$UDID" "$APP"
+          xcrun simctl launch "$UDID" dev.nikita.ritm -uitest -demo || true
+          sleep 15
+          xcrun simctl terminate "$UDID" dev.nikita.ritm || true
+
+      - name: Tests (unit + UI, simulator)
+        run: |
+          set -o pipefail
+          xcodebuild test-without-building -project Ritm.xcodeproj -scheme Ritm \
+            -destination "id=$UDID" -derivedDataPath build/sim -resultBundlePath build/Tests.xcresult \
+            2>&1 | tee test.log | xcbeautify --renderer github-actions
+
+      - name: Build for device (unsigned)
+        run: |
+          set -o pipefail
+          xcodebuild build -project Ritm.xcodeproj -scheme Ritm -configuration Release \
+            -sdk iphoneos -destination 'generic/platform=iOS' -derivedDataPath build/dev \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" \
+            CURRENT_PROJECT_VERSION=${{ github.run_number }} \
+            2>&1 | tee build.log | xcbeautify --renderer github-actions
+          APP=$(find build/dev -name "Ritm.app" -type d | head -1)
+          mkdir -p Payload && cp -R "$APP" Payload/
+          zip -qry Ritm.ipa Payload
+          ls -la Ritm.ipa
+
+      - name: Screenshots (simulator)
+        run: bash scripts/screenshots.sh "$UDID"
+
+      - name: Publish release "latest"
+        run: |
+          gh release delete latest -y --cleanup-tag || true
+          git push origin :refs/tags/latest || true
+          NOTES="Сборка #${{ github.run_number }} из ${GITHUB_SHA::7}. Поставь Ritm.ipa через Sideloadly."
+          gh release create latest Ritm.ipa shots/*.png xcode-version.txt \
+            --title "Последняя сборка" --notes "$NOTES" --prerelease --target "$GITHUB_SHA"
+
+      - name: Upload logs (always)
+        if: always()
+        run: |
+          echo "run=${{ github.run_number }} sha=${GITHUB_SHA::7} status=${{ job.status }} at=$(date -u +%FT%TZ)" > status.txt
+          # короткая выжимка ошибок и упавших тестов
+          { grep -hE "error:|failed|Failing tests|XCTAssert|✖|Test Case .* failed" build-sim.log test.log build.log 2>/dev/null | head -300; } > summary.txt || true
+          if [ -d build/Tests.xcresult ]; then
+            xcrun xcresulttool get test-results summary --path build/Tests.xcresult > tests-summary.json 2>/dev/null || true
+            xcrun xcresulttool get test-results tests --path build/Tests.xcresult > tests.json 2>/dev/null || true
+          fi
+          gh release view ci-logs >/dev/null 2>&1 || gh release create ci-logs --title "CI logs" --notes "Логи последнего прогона" --prerelease
+          for f in status.txt summary.txt tests-summary.json tests.json build-sim.log test.log build.log screenshots.log xcode-version.txt; do
+            [ -f "$f" ] && tail -c 900000 "$f" > "tail-$f" && gh release upload ci-logs "tail-$f" --clobber || true
+          done
