@@ -156,7 +156,7 @@ final class RitmUITests: XCTestCase {
         XCTAssertTrue(del.waitForExistence(timeout: 5))
         del.tap()
         let confirm = element(app, "confirmDelete")
-        if confirm.waitForExistence(timeout: 3) { confirm.tap() } else { app.buttons["Удалить"].lastMatch.tap() }
+        if confirm.waitForExistence(timeout: 3) { confirm.tap() } else { app.buttons.matching(NSPredicate(format: "label == 'Удалить'")).lastMatch.tap() }
         let p = NSPredicate(format: "count == %d", before - 1)
         let rows = app.descendants(matching: .any).matching(identifier: "todoRow")
         XCTAssertEqual(XCTWaiter().wait(for: [expectation(for: p, evaluatedWith: rows)], timeout: 5), .completed)
