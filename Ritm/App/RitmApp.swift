@@ -51,6 +51,8 @@ struct RitmApp: App {
                 .modelContainer(AppEnv.shared.container)
                 .preferredColorScheme(.dark)
                 .tint(Theme.accent)
+                // даты и время всегда по-русски и в 24-часовом формате, даже если язык телефона другой
+                .environment(\.locale, Locale(identifier: "ru_RU"))
         }
     }
 }
