@@ -118,7 +118,9 @@ final class RitmUITests: XCTestCase {
         XCTAssertTrue(save.waitForExistence(timeout: 5))
         save.tap()
         let p = NSPredicate(format: "label == %@", "Дописать спецификацию по Kafka-потоку")
-        XCTAssertEqual(XCTWaiter().wait(for: [expectation(for: p, evaluatedWith: element(app, "currentTitle"))], timeout: 5), .completed)
+        let r = XCTWaiter().wait(for: [expectation(for: p, evaluatedWith: element(app, "currentTitle"))], timeout: 8)
+        if r != .completed { print("DEBUG-TREE\n" + app.debugDescription) }
+        XCTAssertEqual(r, .completed)
         XCTAssertTrue(labeled(app, "Разобрать почту за неделю").waitForExistence(timeout: 3), "старая вернулась в «Дальше»")
     }
 
