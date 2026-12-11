@@ -288,8 +288,10 @@ final class RitmUITests: XCTestCase {
 
     func testCompletedGoalsInMore() {
         let app = launch(screen: "more")
-        let link = element(app, "goalsDoneLink")
-        XCTAssertTrue(link.waitForExistence(timeout: 10))
+        XCTAssertTrue(element(app, "copyInstruction").waitForExistence(timeout: 10))
+        let link = scrolledTo(app, "goalsDoneLink")
+        if !link.exists { print("DEBUG-TREE\n" + app.debugDescription) }
+        XCTAssertTrue(link.exists)
         link.tap()
         XCTAssertTrue(labeled(app, "Сдать на права").waitForExistence(timeout: 5))
         element(app, "completedGoal").tap()
