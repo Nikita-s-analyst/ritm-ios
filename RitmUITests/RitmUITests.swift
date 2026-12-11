@@ -168,8 +168,9 @@ final class RitmUITests: XCTestCase {
         XCTAssertTrue(row.waitForExistence(timeout: 10))
         let before = app.descendants(matching: .any).matching(identifier: "todoRow").count
         row.tap()
-        let del = element(app, "deleteTask")
-        XCTAssertTrue(del.waitForExistence(timeout: 5))
+        XCTAssertTrue(element(app, "titleField").waitForExistence(timeout: 5))
+        let del = scrolledTo(app, "deleteTask")
+        XCTAssertTrue(del.exists, "кнопка удаления внизу формы")
         del.tap()
         let confirm = element(app, "confirmDelete")
         if confirm.waitForExistence(timeout: 3) { confirm.tap() } else { app.buttons.matching(NSPredicate(format: "label == 'Удалить'")).lastMatch.tap() }
