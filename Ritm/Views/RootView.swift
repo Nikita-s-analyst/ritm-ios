@@ -43,6 +43,7 @@ struct RootView: View {
             guard p == .active else { return }
             store.refresh()
             notifications.reschedule(store.snapshots())
+            WidgetBridge.publish(store.snapshots())
         }
         .onChange(of: notifications.pendingConflictTaskID) { _, id in
             if id != nil { tab = .now }

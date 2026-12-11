@@ -448,3 +448,17 @@ final class SigningTests: XCTestCase {
         XCTAssertTrue(Signing.shouldWarn(expiry, now: T.at(12, day: 5), T.cal))
     }
 }
+
+final class WidgetSnapshotTests: XCTestCase {
+    func testPicksCurrentAndEarliestNext() {
+        let cur = T.doing("Почта", start: T.at(14), due: T.at(15))
+        let later = T.todo("Позже", start: T.at(18), due: T.at(19))
+        let sooner = T.todo("Раньше", start: T.at(16), due: T.at(17))
+        let s = WidgetBridge.make(from: [later, cur, sooner], now: T.at(15, 30))
+        XCTAssertEqual(s.currentTitle, "Почта")
+        XCTAssertEqual(s.currentDue, T.at(15))
+        XCTAssertEqual(s.nextTitle, "Раньше")
+        let data = try! JSONEncoder().encode(s)
+        XCTAssertEqual(try JSONDecoder().decode(WidgetSnapshot.self, from: data), s)
+    }
+}

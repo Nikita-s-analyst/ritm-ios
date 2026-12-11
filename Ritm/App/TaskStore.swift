@@ -129,6 +129,8 @@ final class TaskStore: ObservableObject {
     private func commit() {
         do { try context.save() } catch { print("save failed:", error) }
         revision += 1
-        onChange?(snapshots())
+        let all = snapshots()
+        onChange?(all)
+        WidgetBridge.publish(all)
     }
 }

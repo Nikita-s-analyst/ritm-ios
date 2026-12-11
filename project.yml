@@ -31,10 +31,29 @@ targets:
         TARGETED_DEVICE_FAMILY: "1"
         ENABLE_PREVIEWS: NO
         DEVELOPMENT_TEAM: ""
+    dependencies:
+      - target: RitmWidget
     scheme:
       testTargets:
         - RitmTests
         - RitmUITests
+  RitmWidget:
+    type: app-extension
+    platform: iOS
+    sources:
+      - path: RitmWidget
+        excludes:
+          - Info.plist
+      - path: Ritm/Core/WidgetShared.swift
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: dev.nikita.ritm.widget
+        PRODUCT_NAME: RitmWidget
+        GENERATE_INFOPLIST_FILE: YES
+        INFOPLIST_FILE: RitmWidget/Info.plist
+        INFOPLIST_KEY_CFBundleDisplayName: "Ритм"
+        TARGETED_DEVICE_FAMILY: "1"
+        SKIP_INSTALL: YES
   RitmTests:
     type: bundle.unit-test
     platform: iOS

@@ -76,6 +76,15 @@ struct MoreView: View {
                     Text("Тестовая задача начнёт пинать через минуту, а через 3 минуты — уже как просроченная, если взять её в работу. Заблокируй телефон и проверь часы.")
                 }
 
+                Section {
+                    LabeledContent("Общая папка (App Group)", value: WidgetShared.containerAvailable ? "доступна" : "нет")
+                        .accessibilityIdentifier("appGroupStatus")
+                } header: {
+                    Text("Виджет")
+                } footer: {
+                    Text("Если «нет» — подпись не дала приложению общую папку, и виджет не увидит задачи.")
+                }
+
                 Section("Подпись") {
                     if let expiry = Signing.expirationDate() {
                         LabeledContent("Действует до", value: RitmCalendar.relative(expiry))
