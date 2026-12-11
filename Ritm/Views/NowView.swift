@@ -284,7 +284,8 @@ struct TodoRow: View {
                         Text(task.title).font(.body.weight(.semibold)).multilineTextAlignment(.leading)
                             .foregroundStyle(.primary)
                         if let goalLabel {
-                            Text(goalLabel).font(.caption).foregroundStyle(Theme.secondaryText).lineLimit(1)
+                            Text(goalLabel).font(.caption).foregroundStyle(Theme.secondaryText)
+                                .lineLimit(2).fixedSize(horizontal: false, vertical: true)
                                 .accessibilityIdentifier("goalChip")
                         }
                         if burning, let s = task.startAt {
