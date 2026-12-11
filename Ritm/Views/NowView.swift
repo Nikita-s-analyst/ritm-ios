@@ -117,7 +117,7 @@ struct NowView: View {
         let all = store.snapshots()
         let goals = store.goals()
         let current = all.first { $0.status == .doing }
-        let next = all.filter { $0.status == .todo }.sorted { ($0.startAt ?? .distantFuture) < ($1.startAt ?? .distantFuture) }
+        let next = all.filter { $0.status == .todo }.sorted(by: TaskOrder.byStart)
 
         ScrollView {
             VStack(alignment: .leading, spacing: 12) {

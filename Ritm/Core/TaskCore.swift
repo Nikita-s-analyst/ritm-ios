@@ -127,6 +127,21 @@ struct TaskSnapshot: Equatable, Identifiable, Sendable {
     }
 }
 
+/// Стабильный порядок: при равенстве главного ключа — по времени создания, затем по id.
+/// Без этого задачи с одинаковым временем начала или статусом прыгали местами.
+enum TaskOrder {
+    static func byStart(_ a: TaskSnapshot, _ b: TaskSnapshot) -> Bool {
+        let sa = a.startAt ?? .distantFuture, sb = b.startAt ?? .distantFuture
+        if sa != sb { return sa < sb }
+        return byCreation(a, b)
+    }
+
+    static func byCreation(_ a: TaskSnapshot, _ b: TaskSnapshot) -> Bool {
+        if a.createdAt != b.createdAt { return a.createdAt < b.createdAt }
+        return a.id.uuidString < b.id.uuidString
+    }
+}
+
 enum RuleError: Error, Equatable, LocalizedError {
     case emptyTitle
     case timesRequired

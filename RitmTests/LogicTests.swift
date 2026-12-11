@@ -485,3 +485,22 @@ final class LinksTests: XCTestCase {
         XCTAssertEqual(Links.short(URL(string: "https://github.com/a/b")!), "github.com/a/b")
     }
 }
+
+final class ImportOrderTests: XCTestCase {
+    func testFileOrderKept() throws {
+        let titles = (1...12).map { "Задача \($0)" }
+        let tasks = titles.map { #"{"title":"\#($0)","status":"backlog"}"# }.joined(separator: ",")
+        let plan = try TaskImporter.plan(Data(#"{"schema":2,"tasks":[\#(tasks)]}"#.utf8), existing: [], now: T.at(12)).get()
+        let created = plan.upserts.map(\.createdAt)
+        XCTAssertEqual(Set(created).count, 12, "у каждой задачи своё время создания")
+        // перемешали — сортировка возвращает порядок файла
+        let restored = plan.upserts.shuffled().sorted(by: TaskOrder.byCreation).map(\.title)
+        XCTAssertEqual(restored, titles)
+    }
+
+    func testSameStartKeepsFileOrder() throws {
+        let tasks = ["А", "Б", "В"].map { #"{"title":"\#($0)","status":"todo","startAt":"2026-12-12T10:00:00+03:00","dueAt":"2026-12-12T11:00:00+03:00"}"# }.joined(separator: ",")
+        let plan = try TaskImporter.plan(Data(#"{"schema":2,"tasks":[\#(tasks)]}"#.utf8), existing: [], now: T.at(12)).get()
+        XCTAssertEqual(plan.upserts.shuffled().sorted(by: TaskOrder.byStart).map(\.title), ["А", "Б", "В"])
+    }
+}

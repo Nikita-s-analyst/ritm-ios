@@ -174,7 +174,7 @@ struct GoalDetailView: View {
 
     @ViewBuilder
     private func content(_ g: GoalSnapshot) -> some View {
-        let tasks = store.tasks(ofGoal: g.id).sorted { order($0) < order($1) }
+        let tasks = store.tasks(ofGoal: g.id).sorted { order($0) != order($1) ? order($0) < order($1) : TaskOrder.byCreation($0, $1) }
         let noStage = tasks.filter { t in t.stageID == nil || !g.stages.contains { $0.id == t.stageID } }
         ScrollView {
             VStack(alignment: .leading, spacing: 12) {

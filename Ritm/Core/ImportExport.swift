@@ -142,7 +142,7 @@ enum TaskImporter {
             }
             if !e.isEmpty { errors += e; continue }
             let g = GoalRules.normalized(GoalSnapshot(id: id, title: title, notes: dto.notes ?? old?.notes ?? "", stages: stages,
-                                                      createdAt: created ?? old?.createdAt ?? now, completedAt: nil), now: now)
+                                                      createdAt: created ?? old?.createdAt ?? orderStamp(now, i), completedAt: nil), now: now)
             goalsOut.append(g)
         }
         // цели, на которые могут ссылаться задачи: из файла и (в merge) существующие
@@ -253,7 +253,7 @@ enum TaskImporter {
                                  soft: soft,
                                  takenAt: status == .doing ? (taken ?? old?.takenAt ?? now) : (status == .done ? taken : nil),
                                  completedAt: status == .done ? (completed ?? old?.completedAt ?? now) : nil,
-                                 createdAt: created ?? old?.createdAt ?? now,
+                                 createdAt: created ?? old?.createdAt ?? orderStamp(now, i),
                                  updatedAt: now,
                                  goalID: dto.goal == nil ? old?.goalID : goalID,
                                  stageID: dto.goal == nil ? old?.stageID : stageID)
@@ -275,6 +275,12 @@ enum TaskImporter {
 
         if !errors.isEmpty { return .failure(ImportFailure(messages: errors)) }
         return .success(ImportPlan(mode: mode, goals: goalsOut, upserts: result, newCount: newCount, updatedCount: updatedCount))
+    }
+
+    /// Время создания для N-й записи файла: «сейчас» + N мс. Списки сортируются по нему,
+    /// поэтому порядок задач в файле сохраняется (раньше у всех было одинаковое время — порядок терялся).
+    static func orderStamp(_ now: Date, _ index: Int) -> Date {
+        now.addingTimeInterval(Double(index) / 1000)
     }
 
     static func parseDateTime(_ s: String) -> Date? {

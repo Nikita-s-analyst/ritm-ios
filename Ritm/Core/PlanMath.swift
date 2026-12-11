@@ -22,7 +22,7 @@ enum PlanMath {
             guard t.status != .backlog, let s = t.startAt else { return false }
             return cal.isDate(s, inSameDayAs: day)
         }
-        .sorted { $0.startAt! < $1.startAt! }
+        .sorted(by: TaskOrder.byStart)
     }
 
     static func count(on day: Date, _ tasks: [TaskSnapshot], _ cal: Calendar = RitmCalendar.calendar) -> Int {

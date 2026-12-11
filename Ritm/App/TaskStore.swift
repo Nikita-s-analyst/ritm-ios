@@ -21,7 +21,8 @@ final class TaskStore: ObservableObject {
         (try? context.fetch(FetchDescriptor<TaskItem>(sortBy: [SortDescriptor(\.createdAt)]))) ?? []
     }
 
-    func snapshots() -> [TaskSnapshot] { items().map(\.snapshot) }
+    /// Все задачи в порядке создания (для импорта — в порядке файла)
+    func snapshots() -> [TaskSnapshot] { items().map(\.snapshot).sorted(by: TaskOrder.byCreation) }
 
     func item(_ id: UUID) -> TaskItem? {
         var d = FetchDescriptor<TaskItem>(predicate: #Predicate { $0.id == id })
