@@ -229,6 +229,17 @@ final class RitmUITests: XCTestCase {
         XCTAssertTrue(labeled(app, "Разобрать почту за неделю").waitForExistence(timeout: 3), "закрытая задача — в «Готово»")
     }
 
+    func testNotesWithLinks() {
+        let app = launch()
+        let toggle = element(app, "toggleNotes")
+        XCTAssertTrue(toggle.waitForExistence(timeout: 10))
+        toggle.tap()
+        XCTAssertTrue(labeled(app, "Топик реализаций").waitForExistence(timeout: 3), "описание раскрылось")
+        element(app, "todoRow").tap()
+        XCTAssertTrue(scrolledTo(app, "noteLink").exists, "в форме — кликабельная ссылка")
+        XCTAssertTrue(labeled(app, "github.com/Nikita-s-analyst").exists)
+    }
+
     // MARK: цели
 
     func testGoalCloseAndReopenStage() {

@@ -462,3 +462,26 @@ final class WidgetSnapshotTests: XCTestCase {
         XCTAssertEqual(try JSONDecoder().decode(WidgetSnapshot.self, from: data), s)
     }
 }
+
+final class LinksTests: XCTestCase {
+    func testFindsLinks() {
+        let t = "Смотри https://example.com/a?b=1 и github.com/Nikita-s-analyst/ritm-ios, без ссылки тут"
+        let links = Links.find(in: t)
+        XCTAssertEqual(links.count, 2)
+        XCTAssertEqual(links[0].absoluteString, "https://example.com/a?b=1")
+        XCTAssertTrue(Links.find(in: "просто текст").isEmpty)
+    }
+
+    func testAttributedMarksOnlyLinks() {
+        let a = Links.attributed("до https://example.com после")
+        let linked = a.runs.filter { $0.link != nil }
+        XCTAssertEqual(linked.count, 1)
+        XCTAssertEqual(String(a[linked.first!.range].characters), "https://example.com")
+        XCTAssertEqual(String(a.characters), "до https://example.com после")
+    }
+
+    func testShort() {
+        XCTAssertEqual(Links.short(URL(string: "https://www.example.com/")!), "example.com")
+        XCTAssertEqual(Links.short(URL(string: "https://github.com/a/b")!), "github.com/a/b")
+    }
+}

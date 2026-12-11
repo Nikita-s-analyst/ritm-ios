@@ -223,6 +223,12 @@ struct CurrentCard: View {
             .buttonStyle(.plain)
             .accessibilityIdentifier("currentTitle")
             Text(timeLine).font(.subheadline).foregroundStyle(Color(white: 0.8))
+            if !task.notes.isEmpty {
+                NotesText(text: task.notes)
+                    .padding(12)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(Color.black.opacity(0.2), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+            }
             if let goalLabel {
                 Text(goalLabel).font(.caption.weight(.semibold)).foregroundStyle(Color(white: 0.8))
                     .padding(.horizontal, 10).padding(.vertical, 4)
@@ -269,7 +275,10 @@ struct TodoRow: View {
     let onTake: () -> Void
     let onOpen: () -> Void
 
+    @State private var expanded = false
+
     var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
         HStack(spacing: 12) {
             Button(action: onOpen) {
                 HStack(spacing: 14) {
@@ -303,6 +312,28 @@ struct TodoRow: View {
                 .secondaryGlass()
                 .font(.subheadline.weight(.semibold))
                 .accessibilityIdentifier("takeButton")
+        }
+        if !task.notes.isEmpty {
+            Button {
+                withAnimation(.snappy) { expanded.toggle() }
+            } label: {
+                HStack(spacing: 6) {
+                    Image(systemName: Links.find(in: task.notes).isEmpty ? "text.alignleft" : "link")
+                    Text(expanded ? "Скрыть описание" : "Описание")
+                    Image(systemName: expanded ? "chevron.up" : "chevron.down")
+                }
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(Theme.secondaryText)
+                .padding(.leading, 78)
+            }
+            .buttonStyle(.plain)
+            .accessibilityIdentifier("toggleNotes")
+            if expanded {
+                NotesText(text: task.notes)
+                    .padding(.leading, 78)
+                    .transition(.opacity)
+            }
+        }
         }
         .padding(.vertical, 12)
         .padding(.horizontal, 14)

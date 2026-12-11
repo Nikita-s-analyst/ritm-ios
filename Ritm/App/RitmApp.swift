@@ -70,7 +70,7 @@ enum DemoData {
         let tasks: [TaskSnapshot] = [
             TaskSnapshot(title: "Разобрать почту за неделю", status: .doing,
                          startAt: m(-60), dueAt: m(-23), takenAt: m(-50), createdAt: m(-300)),
-            TaskSnapshot(title: "Дописать спецификацию по Kafka-потоку", notes: "Топик реализаций, поля из постановки",
+            TaskSnapshot(title: "Дописать спецификацию по Kafka-потоку", notes: "Топик реализаций, поля из постановки. Постановка: https://github.com/Nikita-s-analyst/ritm-ios",
                          status: .todo, startAt: m(-3), dueAt: m(147), createdAt: m(-290)),
             TaskSnapshot(title: "Созвон с 1С-аналитиком", status: .todo, startAt: m(180), dueAt: m(210), createdAt: m(-280)),
             TaskSnapshot(title: "Оплатить интернет", status: .todo, startAt: day(1, 10, 0), dueAt: day(1, 10, 15), createdAt: m(-270)),

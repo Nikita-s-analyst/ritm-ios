@@ -81,3 +81,19 @@ enum Minutes {
         NagText.minutesText(max(0, Int(b.timeIntervalSince(a) / 60)))
     }
 }
+
+/// Описание задачи с кликабельными ссылками
+struct NotesText: View {
+    let text: String
+    var lineLimit: Int? = nil
+    var body: some View {
+        Text(Links.attributed(text))
+            .font(.subheadline)
+            .foregroundStyle(Color(white: 0.8))
+            .tint(Theme.todo)
+            .lineLimit(lineLimit)
+            .multilineTextAlignment(.leading)
+            .fixedSize(horizontal: false, vertical: true)
+            .accessibilityIdentifier("notesText")
+    }
+}

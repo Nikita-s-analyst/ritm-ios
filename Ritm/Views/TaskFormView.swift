@@ -70,9 +70,21 @@ struct TaskFormView: View {
                         .font(.body.weight(.semibold))
                         .focused($titleFocused)
                         .accessibilityIdentifier("titleField")
-                    TextField("Описание", text: $notes, axis: .vertical)
-                        .lineLimit(1...5)
+                    TextField("Описание — можно со ссылками", text: $notes, axis: .vertical)
+                        .lineLimit(1...8)
                         .accessibilityIdentifier("notesField")
+                }
+
+                let links = Links.find(in: notes)
+                if !links.isEmpty {
+                    Section("Ссылки") {
+                        ForEach(Array(links.enumerated()), id: \.offset) { _, url in
+                            Link(destination: url) {
+                                Label(Links.short(url), systemImage: "arrow.up.right.square")
+                            }
+                            .accessibilityIdentifier("noteLink")
+                        }
+                    }
                 }
 
                 Section {

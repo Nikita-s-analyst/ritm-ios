@@ -125,7 +125,11 @@ struct BacklogRow: View {
                 VStack(alignment: .leading, spacing: 3) {
                     Text(task.title).font(.body.weight(.semibold)).foregroundStyle(.primary)
                     if !task.notes.isEmpty {
-                        Text(task.notes).font(.caption).foregroundStyle(Theme.secondaryText).lineLimit(1)
+                        HStack(spacing: 4) {
+                            if !Links.find(in: task.notes).isEmpty { Image(systemName: "link") }
+                            Text(task.notes).lineLimit(1)
+                        }
+                        .font(.caption).foregroundStyle(Theme.secondaryText)
                     }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
