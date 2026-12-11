@@ -76,6 +76,9 @@ final class RitmUITests: XCTestCase {
         app.segmentedControls.buttons["Бэклог"].tap()
         element(app, "saveTask").tap()
         XCTAssertTrue(waitGone(element(app, "saveTask")))
+        XCTAssertFalse(element(app, "backlogLink").exists, "бэклога больше нет на «Сейчас»")
+        app.tabBars.buttons["Ещё"].tap()
+        XCTAssertTrue(element(app, "backlogLink").waitForExistence(timeout: 5))
         element(app, "backlogLink").tap()
         XCTAssertTrue(labeled(app, "Купить шины").waitForExistence(timeout: 5))
     }
@@ -200,6 +203,18 @@ final class RitmUITests: XCTestCase {
         element(app, "archiveLink").tap()
         XCTAssertTrue(app.navigationBars["Архив"].waitForExistence(timeout: 5))
         XCTAssertTrue(labeled(app, "Переподписать приложения").waitForExistence(timeout: 3), "закрытая больше суток назад — в архиве")
+    }
+
+    func testDoneListInMore() {
+        let app = launch()
+        XCTAssertTrue(element(app, "currentDone").waitForExistence(timeout: 10))
+        element(app, "currentDone").tap()
+        app.tabBars.buttons["Ещё"].tap()
+        let done = element(app, "doneLink")
+        XCTAssertTrue(done.waitForExistence(timeout: 5))
+        done.tap()
+        XCTAssertTrue(app.navigationBars["Готово"].waitForExistence(timeout: 5))
+        XCTAssertTrue(labeled(app, "Разобрать почту за неделю").waitForExistence(timeout: 3), "закрытая задача — в «Готово»")
     }
 
     func testTestTaskCreated() {

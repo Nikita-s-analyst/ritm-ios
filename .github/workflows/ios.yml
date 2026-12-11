@@ -90,6 +90,9 @@ jobs:
             2>&1 | tee build.log | xcbeautify --renderer github-actions
           APP=$(find build/dev -name "Ritm.app" -type d | head -1)
           mkdir -p Payload && cp -R "$APP" Payload/
+          # 120 Гц: ключ обязан попасть в Info.plist собранного приложения
+          plutil -p Payload/Ritm.app/Info.plist | tee -a xcode-version.txt
+          plutil -p Payload/Ritm.app/Info.plist | grep -q '"CADisableMinimumFrameDurationOnPhone" => true' || { echo "::error::нет CADisableMinimumFrameDurationOnPhone"; exit 1; }
           zip -qry Ritm.ipa Payload
           ls -la Ritm.ipa
 

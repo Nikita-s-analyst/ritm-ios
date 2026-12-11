@@ -96,21 +96,14 @@ struct NowView: View {
     @State private var editing: TaskSnapshot?
     @State private var conflict: TakeConflict?
     @State private var error: String?
-    @State private var path: [NowRoute] = NowRoute.initial
 
     var body: some View {
-        NavigationStack(path: $path) {
+        NavigationStack {
             TimelineView(.everyMinute) { ctx in
                 content(now: ctx.date)
             }
             .navigationTitle("Сейчас")
             .toolbar { ToolbarItem(placement: .topBarTrailing) { AddTaskButton(newTask: $newTask) } }
-            .navigationDestination(for: NowRoute.self) { route in
-                switch route {
-                case .backlog: BacklogView()
-                case .done: DoneView()
-                }
-            }
         }
         .sheet(item: $editing) { t in TaskFormView(mode: .edit(t)) }
         .taskActions(conflict: $conflict)
@@ -124,8 +117,6 @@ struct NowView: View {
         let all = store.snapshots()
         let current = all.first { $0.status == .doing }
         let next = all.filter { $0.status == .todo }.sorted { ($0.startAt ?? .distantFuture) < ($1.startAt ?? .distantFuture) }
-        let backlogCount = all.filter { $0.status == .backlog }.count
-        let doneCount = all.filter { $0.status == .done && !$0.isArchived(now: now) }.count
 
         ScrollView {
             VStack(alignment: .leading, spacing: 12) {
@@ -157,19 +148,6 @@ struct NowView: View {
                             onOpen: { editing = t })
                 }
 
-                VStack(spacing: 0) {
-                    NavigationLink(value: NowRoute.backlog) {
-                        LinkRow(dot: .backlog, title: "Бэклог", count: backlogCount)
-                    }
-                    .accessibilityIdentifier("backlogLink")
-                    Divider().padding(.leading, 16)
-                    NavigationLink(value: NowRoute.done) {
-                        LinkRow(dot: .done, title: "Готово", count: doneCount)
-                    }
-                    .accessibilityIdentifier("doneLink")
-                }
-                .background(Theme.card, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
-                .padding(.top, 8)
             }
             .padding(.horizontal, 16)
             .padding(.bottom, 24)
@@ -194,18 +172,6 @@ struct NowView: View {
             conflict = TakeConflict(newID: id, currentID: current)
         } catch {
             self.error = error.localizedDescription
-        }
-    }
-}
-
-enum NowRoute: Hashable {
-    case backlog, done
-
-    static var initial: [NowRoute] {
-        switch LaunchArgs.screen {
-        case "backlog": return [.backlog]
-        case "done": return [.done]
-        default: return []
         }
     }
 }

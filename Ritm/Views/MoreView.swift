@@ -18,7 +18,7 @@ struct MoreView: View {
     @State private var pendingReplace: ImportPlan?
     @State private var message: String?
     @State private var copied = false
-    @State private var path: [String] = LaunchArgs.screen == "archive" ? ["archive"] : []
+    @State private var path: [String] = ["archive", "backlog", "done"].contains(LaunchArgs.screen ?? "") ? [LaunchArgs.screen!] : []
 
     var body: some View {
         NavigationStack(path: $path) {
@@ -40,6 +40,14 @@ struct MoreView: View {
                 }
 
                 Section("Задачи") {
+                    NavigationLink(value: "backlog") {
+                        LabeledContent("Бэклог", value: "\(counts.backlog)")
+                    }
+                    .accessibilityIdentifier("backlogLink")
+                    NavigationLink(value: "done") {
+                        LabeledContent("Готово за сутки", value: "\(counts.done)")
+                    }
+                    .accessibilityIdentifier("doneLink")
                     NavigationLink("Архив", value: "archive").accessibilityIdentifier("archiveLink")
                     if store.hasDemo {
                         Button("Удалить демо-задачи", role: .destructive) { store.removeDemo() }
@@ -82,7 +90,13 @@ struct MoreView: View {
                 }
             }
             .navigationTitle("Ещё")
-            .navigationDestination(for: String.self) { _ in ArchiveView() }
+            .navigationDestination(for: String.self) { route in
+                switch route {
+                case "backlog": BacklogView()
+                case "done": DoneView()
+                default: ArchiveView()
+                }
+            }
             .task { await notifications.refreshDiagnostics() }
             .refreshable { await notifications.refreshDiagnostics() }
         }
@@ -105,6 +119,12 @@ struct MoreView: View {
         .alert("Импорт", isPresented: Binding(get: { message != nil }, set: { if !$0 { message = nil } })) {
             Button("Ок", role: .cancel) {}
         } message: { Text(message ?? "") }
+    }
+
+    private var counts: (backlog: Int, done: Int) {
+        let all = store.snapshots()
+        return (all.filter { $0.status == .backlog }.count,
+                all.filter { $0.status == .done && !$0.isArchived() }.count)
     }
 
     private var version: String {

@@ -8,7 +8,7 @@ enum AppTab: Hashable {
         switch LaunchArgs.screen {
         case "week", "month": return .plan
         case "finance": return .finance
-        case "more", "archive": return .more
+        case "more", "archive", "backlog", "done": return .more
         default: return .now
         }
     }

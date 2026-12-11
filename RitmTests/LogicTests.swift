@@ -279,8 +279,13 @@ final class NagPlannerTests: XCTestCase {
         let cur = T.doing("Почта", start: T.at(14), due: T.at(14, 40))
         let other = T.todo("Kafka", start: T.at(15), due: T.at(16))
         let nag = planner.plan(tasks: [cur, other], now: T.at(15, 2)).first!
-        XCTAssertEqual(NagText.title(nag), "Время вышло · 23 мин")
-        XCTAssertEqual(NagText.body(nag, T.cal), "Почта. Закончить было к 14:40 · и ещё 1 горят")
+        XCTAssertEqual(NagText.title(nag), "Время вышло")
+        XCTAssertEqual(NagText.body(nag, T.cal), "Почта — дедлайн в 14:40, просрочено на 23 мин · ещё горят: 1")
+        let first = planner.plan(tasks: [other], now: T.at(14, 59).addingTimeInterval(30)).first!
+        XCTAssertEqual(NagText.title(first), "Пора начинать")
+        XCTAssertEqual(NagText.body(first, T.cal), "Kafka — старт в 15:00")
+        let later = planner.plan(tasks: [other], now: T.at(15, 2)).first!
+        XCTAssertEqual(NagText.body(later, T.cal), "Kafka — старт в 15:00, прошло 3 мин")
         XCTAssertEqual(NagText.minutesText(65), "1 ч 5 мин")
         XCTAssertEqual(NagText.minutesText(120), "2 ч")
     }

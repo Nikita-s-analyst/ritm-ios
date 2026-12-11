@@ -129,19 +129,24 @@ enum NagText {
     static func title(_ nag: Nag) -> String {
         switch nag.kind {
         case .start: return "Пора начинать"
-        case .overdue:
-            let min = max(0, Int(nag.fireDate.timeIntervalSince(nag.referenceDate) / 60))
-            return min == 0 ? "Время вышло" : "Время вышло · \(minutesText(min))"
+        case .overdue: return "Время вышло"
         }
     }
 
+    /// «Kafka — старт в 15:00, прошло 3 мин» / «Почта — дедлайн в 14:40, просрочено на 23 мин»
     static func body(_ nag: Nag, _ cal: Calendar = RitmCalendar.calendar) -> String {
-        var s = nag.title + ". "
+        let at = RitmCalendar.hm(nag.referenceDate, cal)
+        let late = max(0, Int(nag.fireDate.timeIntervalSince(nag.referenceDate) / 60))
+        var s = nag.title + " — "
         switch nag.kind {
-        case .start: s += "Начать было в " + RitmCalendar.hm(nag.referenceDate, cal)
-        case .overdue: s += "Закончить было к " + RitmCalendar.hm(nag.referenceDate, cal)
+        case .start:
+            s += "старт в " + at
+            if late > 0 { s += ", прошло \(minutesText(late))" }
+        case .overdue:
+            s += "дедлайн в " + at
+            if late > 0 { s += ", просрочено на \(minutesText(late))" }
         }
-        if nag.othersCount > 0 { s += " · и ещё \(nag.othersCount) горят" }
+        if nag.othersCount > 0 { s += " · ещё горят: \(nag.othersCount)" }
         if nag.isLastInQueue { s += "\nОткрой «Ритм», иначе напоминания остановятся" }
         return s
     }
