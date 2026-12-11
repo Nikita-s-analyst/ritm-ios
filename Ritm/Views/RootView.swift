@@ -2,13 +2,14 @@ import SwiftUI
 import SwiftData
 
 enum AppTab: Hashable {
-    case now, plan, finance, more
+    case now, plan, goals, finance, more
 
     static var initial: AppTab {
         switch LaunchArgs.screen {
         case "week", "month": return .plan
         case "finance": return .finance
-        case "more", "archive", "backlog", "done": return .more
+        case "goals", "goal": return .goals
+        case "more", "archive", "backlog", "done", "goalsDone": return .more
         default: return .now
         }
     }
@@ -28,6 +29,9 @@ struct RootView: View {
             }
             Tab("План", systemImage: "calendar", value: AppTab.plan) {
                 PlanView(newTask: $newTask)
+            }
+            Tab("Цели", systemImage: "target", value: AppTab.goals) {
+                GoalsListView()
             }
             Tab("Финансы", systemImage: "creditcard", value: AppTab.finance) {
                 FinanceStubView()

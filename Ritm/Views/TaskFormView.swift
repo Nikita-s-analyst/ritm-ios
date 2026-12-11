@@ -24,9 +24,12 @@ struct TaskFormView: View {
     @State private var soft: SoftChoice
     @State private var error: String?
     @State private var confirmDelete = false
+    @State private var goalID: UUID?
+    @State private var stageID: UUID?
     @FocusState private var titleFocused: Bool
 
-    init(mode: Mode) {
+    /// goalID/stageID — подставить цель и этап (кнопка «+ Задача в этап»)
+    init(mode: Mode, goalID: UUID? = nil, stageID: UUID? = nil) {
         self.mode = mode
         let (s, d) = TaskRules.defaultTimes()
         switch mode {
@@ -37,7 +40,11 @@ struct TaskFormView: View {
             _start = State(initialValue: s)
             _due = State(initialValue: d)
             _soft = State(initialValue: .none)
+            _goalID = State(initialValue: goalID)
+            _stageID = State(initialValue: stageID)
         case .edit(let t):
+            _goalID = State(initialValue: t.goalID)
+            _stageID = State(initialValue: t.stageID)
             _title = State(initialValue: t.title)
             _notes = State(initialValue: t.notes)
             _status = State(initialValue: t.status)
@@ -110,6 +117,8 @@ struct TaskFormView: View {
                     }
                 }
 
+                goalSection
+
                 if let error {
                     Section { Text(error).foregroundStyle(Theme.alarm).accessibilityIdentifier("formError") }
                 }
@@ -143,6 +152,41 @@ struct TaskFormView: View {
         }
     }
 
+    /// Цели в выборе: активные + уже выбранная (даже если она выполнена)
+    private var goalOptions: [GoalSnapshot] {
+        store.goals().filter { !$0.isCompleted || $0.id == goalID }
+    }
+
+    @ViewBuilder private var goalSection: some View {
+        let options = goalOptions
+        if !options.isEmpty || goalID != nil {
+            Section {
+                Picker("Цель", selection: $goalID) {
+                    Text("Без цели").tag(UUID?.none)
+                    ForEach(options) { g in Text(g.title).tag(Optional(g.id)) }
+                }
+                .accessibilityIdentifier("goalPicker")
+                if let g = options.first(where: { $0.id == goalID }) {
+                    Picker("Этап", selection: $stageID) {
+                        Text("Без этапа").tag(UUID?.none)
+                        ForEach(Array(g.stages.enumerated()), id: \.element.id) { i, st in
+                            Text("\(i + 1) · \(st.title)").tag(Optional(st.id))
+                        }
+                    }
+                    .accessibilityIdentifier("stagePicker")
+                }
+            } header: {
+                Text("Цель")
+            } footer: {
+                Text("Без цели — обычная задача. При выборе цели подставляется её текущий этап.")
+            }
+            .onChange(of: goalID) { old, new in
+                guard old != new else { return }
+                stageID = new.flatMap { id in store.goal(id)?.currentStage?.id }
+            }
+        }
+    }
+
     private func softPeriod(now: Date = .now) -> SoftPeriod? {
         let cal = RitmCalendar.calendar
         switch soft {
@@ -160,6 +204,8 @@ struct TaskFormView: View {
         t.title = title
         t.notes = notes.trimmingCharacters(in: .whitespacesAndNewlines)
         t.status = status
+        t.goalID = goalID
+        t.stageID = goalID == nil ? nil : stageID
         switch status {
         case .backlog:
             t.startAt = nil

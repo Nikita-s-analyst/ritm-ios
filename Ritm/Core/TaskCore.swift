@@ -82,10 +82,14 @@ struct TaskSnapshot: Equatable, Identifiable, Sendable {
     var completedAt: Date?
     var createdAt: Date
     var updatedAt: Date
+    /// Цель и этап, к которым привязана задача (nil — обычная задача)
+    var goalID: UUID?
+    var stageID: UUID?
 
     init(id: UUID = UUID(), title: String, notes: String = "", status: TaskStatus,
          startAt: Date? = nil, dueAt: Date? = nil, soft: SoftPeriod? = nil,
-         takenAt: Date? = nil, completedAt: Date? = nil, createdAt: Date = .now, updatedAt: Date? = nil) {
+         takenAt: Date? = nil, completedAt: Date? = nil, createdAt: Date = .now, updatedAt: Date? = nil,
+         goalID: UUID? = nil, stageID: UUID? = nil) {
         self.id = id
         self.title = title
         self.notes = notes
@@ -97,6 +101,8 @@ struct TaskSnapshot: Equatable, Identifiable, Sendable {
         self.completedAt = completedAt
         self.createdAt = createdAt
         self.updatedAt = updatedAt ?? createdAt
+        self.goalID = goalID
+        self.stageID = stageID
     }
 
     /// Готово больше суток назад — скрыта из интерфейса, но лежит в базе и попадает в экспорт

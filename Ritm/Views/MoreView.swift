@@ -18,7 +18,7 @@ struct MoreView: View {
     @State private var pendingReplace: ImportPlan?
     @State private var message: String?
     @State private var copied = false
-    @State private var path: [String] = ["archive", "backlog", "done"].contains(LaunchArgs.screen ?? "") ? [LaunchArgs.screen!] : []
+    @State private var path: [String] = ["archive", "backlog", "done", "goalsDone"].contains(LaunchArgs.screen ?? "") ? [LaunchArgs.screen!] : []
 
     var body: some View {
         NavigationStack(path: $path) {
@@ -39,7 +39,7 @@ struct MoreView: View {
                     Text("Инструкцию вставь в чат с Claude, допиши список задач — получишь JSON для импорта. Экспорт заодно служит бэкапом.")
                 }
 
-                Section("Задачи") {
+                Section("Задачи и цели") {
                     NavigationLink(value: "backlog") {
                         LabeledContent("Бэклог", value: "\(counts.backlog)")
                     }
@@ -48,7 +48,11 @@ struct MoreView: View {
                         LabeledContent("Готово за сутки", value: "\(counts.done)")
                     }
                     .accessibilityIdentifier("doneLink")
-                    NavigationLink("Архив", value: "archive").accessibilityIdentifier("archiveLink")
+                    NavigationLink("Архив задач", value: "archive").accessibilityIdentifier("archiveLink")
+                    NavigationLink(value: "goalsDone") {
+                        LabeledContent("Выполненные цели", value: "\(store.goals().filter(\.isCompleted).count)")
+                    }
+                    .accessibilityIdentifier("goalsDoneLink")
                     if store.hasDemo {
                         Button("Удалить демо-задачи", role: .destructive) { store.removeDemo() }
                             .accessibilityIdentifier("removeDemo")
@@ -103,6 +107,7 @@ struct MoreView: View {
                 switch route {
                 case "backlog": BacklogView()
                 case "done": DoneView()
+                case "goalsDone": CompletedGoalsView()
                 default: ArchiveView()
                 }
             }
@@ -144,7 +149,7 @@ struct MoreView: View {
 
     private func startExport() {
         do {
-            exportDoc = JSONDocument(data: try TaskExporter.export(store.snapshots()))
+            exportDoc = JSONDocument(data: try TaskExporter.export(store.snapshots(), goals: store.goals()))
             exporting = true
         } catch {
             message = "Экспорт не удался: \(error.localizedDescription)"
@@ -159,7 +164,7 @@ struct MoreView: View {
             let access = url.startAccessingSecurityScopedResource()
             defer { if access { url.stopAccessingSecurityScopedResource() } }
             guard let data = try? Data(contentsOf: url) else { message = "Не удалось прочитать файл"; return }
-            switch TaskImporter.plan(data, existing: store.snapshots()) {
+            switch TaskImporter.plan(data, existing: store.snapshots(), existingGoals: store.goals()) {
             case .failure(let f):
                 message = "Ничего не импортировано:\n" + f.messages.prefix(15).joined(separator: "\n")
                     + (f.messages.count > 15 ? "\n…и ещё \(f.messages.count - 15)" : "")
@@ -168,7 +173,8 @@ struct MoreView: View {
                     pendingReplace = plan
                 } else {
                     store.apply(plan)
-                    message = "Добавлено: \(plan.newCount), обновлено: \(plan.updatedCount)"
+                    message = "Задач добавлено: \(plan.newCount), обновлено: \(plan.updatedCount)"
+                        + (plan.goals.isEmpty ? "" : "\nЦелей загружено: \(plan.goals.count)")
                 }
             }
         }

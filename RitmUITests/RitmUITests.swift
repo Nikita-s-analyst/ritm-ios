@@ -45,7 +45,7 @@ final class RitmUITests: XCTestCase {
     func testAllTabsOpen() {
         let app = launch()
         XCTAssertTrue(app.navigationBars["Сейчас"].waitForExistence(timeout: 10))
-        for (tab, title) in [("План", "План"), ("Финансы", "Финансы"), ("Ещё", "Ещё"), ("Сейчас", "Сейчас")] {
+        for (tab, title) in [("План", "План"), ("Цели", "Цели"), ("Финансы", "Финансы"), ("Ещё", "Ещё"), ("Сейчас", "Сейчас")] {
             app.tabBars.buttons[tab].tap()
             XCTAssertTrue(app.navigationBars[title].waitForExistence(timeout: 5), "вкладка \(tab)")
         }
@@ -227,6 +227,74 @@ final class RitmUITests: XCTestCase {
         done.tap()
         XCTAssertTrue(app.navigationBars["Готово"].waitForExistence(timeout: 5))
         XCTAssertTrue(labeled(app, "Разобрать почту за неделю").waitForExistence(timeout: 3), "закрытая задача — в «Готово»")
+    }
+
+    // MARK: цели
+
+    func testGoalCloseAndReopenStage() {
+        let app = launch(screen: "goal")
+        let progress = element(app, "goalProgressText")
+        XCTAssertTrue(progress.waitForExistence(timeout: 10))
+        XCTAssertEqual(progress.label, "Закрыто 2 из 5")
+        scrolledTo(app, "closeStage").tap()
+        let confirm = element(app, "confirmClose")
+        XCTAssertTrue(confirm.waitForExistence(timeout: 5))
+        confirm.tap()
+        let p3 = NSPredicate(format: "label == %@", "Закрыто 3 из 5")
+        XCTAssertEqual(XCTWaiter().wait(for: [expectation(for: p3, evaluatedWith: progress)], timeout: 5), .completed)
+        scrolledTo(app, "reopenStage").tap()
+        let reopen = element(app, "confirmReopen")
+        XCTAssertTrue(reopen.waitForExistence(timeout: 5))
+        reopen.tap()
+        let p2 = NSPredicate(format: "label == %@", "Закрыто 2 из 5")
+        XCTAssertEqual(XCTWaiter().wait(for: [expectation(for: p2, evaluatedWith: progress)], timeout: 5), .completed)
+    }
+
+    func testCreateGoal() {
+        let app = launch(demo: false, screen: "goals")
+        XCTAssertTrue(element(app, "emptyGoals").waitForExistence(timeout: 10))
+        element(app, "addGoal").tap()
+        let title = element(app, "goalTitleField")
+        XCTAssertTrue(title.waitForExistence(timeout: 5))
+        title.tap()
+        title.typeText("Пробежать 10 км")
+        let s1 = element(app, "stageTitle-1")
+        s1.tap()
+        s1.typeText("5 км без остановки")
+        element(app, "addStage").tap()
+        let s2 = element(app, "stageTitle-2")
+        XCTAssertTrue(s2.waitForExistence(timeout: 3))
+        s2.tap()
+        s2.typeText("10 км")
+        element(app, "saveGoal").tap()
+        XCTAssertTrue(labeled(app, "Пробежать 10 км").waitForExistence(timeout: 5))
+        XCTAssertTrue(labeled(app, "0 из 2").exists)
+    }
+
+    func testAddTaskToStageAndChipOnNow() {
+        let app = launch(screen: "goal")
+        XCTAssertTrue(element(app, "goalProgressText").waitForExistence(timeout: 10))
+        scrolledTo(app, "addStageTask").tap()
+        let title = element(app, "titleField")
+        XCTAssertTrue(title.waitForExistence(timeout: 5))
+        title.tap()
+        title.typeText("Проверить общую папку")
+        element(app, "saveTask").tap()
+        XCTAssertTrue(waitGone(element(app, "saveTask")))
+        XCTAssertTrue(labeled(app, "Проверить общую папку").waitForExistence(timeout: 5), "задача появилась в этапе")
+        app.tabBars.buttons["Сейчас"].tap()
+        XCTAssertTrue(labeled(app, "◎ Запустить «Ритм» 1.0 · этап 3").waitForExistence(timeout: 5), "плашка цели на задаче")
+    }
+
+    func testCompletedGoalsInMore() {
+        let app = launch(screen: "more")
+        let link = element(app, "goalsDoneLink")
+        XCTAssertTrue(link.waitForExistence(timeout: 10))
+        link.tap()
+        XCTAssertTrue(labeled(app, "Сдать на права").waitForExistence(timeout: 5))
+        element(app, "completedGoal").tap()
+        XCTAssertTrue(element(app, "goalProgressText").waitForExistence(timeout: 5))
+        XCTAssertEqual(element(app, "goalProgressText").label, "Закрыто 3 из 3")
     }
 
     func testTestTaskCreated() {

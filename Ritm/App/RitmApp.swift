@@ -86,7 +86,36 @@ enum DemoData {
             TaskSnapshot(title: "Переподписать приложения", status: .done, startAt: m(-1900), dueAt: m(-1880),
                          takenAt: m(-1895), completedAt: m(-1870), createdAt: m(-2000))
         ]
-        for t in tasks {
+        let ritm = GoalSnapshot(title: "Запустить «Ритм» 1.0", notes: "Свой трекер, которым реально пользуюсь каждый день", stages: [
+            StageSnapshot(title: "Пинки работают на телефоне", condition: "Тестовая задача пинает каждую минуту, кнопки в уведомлении меняют статус", closedAt: m(-4000)),
+            StageSnapshot(title: "Задачи живут в «Ритме»", condition: "Неделю все задачи веду только здесь", closedAt: m(-1500)),
+            StageSnapshot(title: "Виджет", condition: "На экране блокировки видно текущую задачу"),
+            StageSnapshot(title: "Цели и этапы", condition: "Цели заводятся из JSON, задачи привязаны к этапам"),
+            StageSnapshot(title: "Месяц без срывов", condition: "30 дней подряд закрываю задачи дня до 23:00")
+        ], createdAt: m(-6000))
+        let english = GoalSnapshot(title: "Английский до B2", stages: [
+            StageSnapshot(title: "Грамматика B1", condition: "Прошёл учебник до конца", closedAt: m(-3000)),
+            StageSnapshot(title: "Разговорная практика", condition: "10 созвонов с носителем"),
+            StageSnapshot(title: "Пробный тест", condition: "Пробный тест B2 на 70%+"),
+            StageSnapshot(title: "Экзамен", condition: "Сертификат на руках")
+        ], createdAt: m(-5000))
+        let license = GoalSnapshot(title: "Сдать на права", stages: [
+            StageSnapshot(title: "Теория", condition: "Сдал внутренний экзамен", closedAt: m(-90000)),
+            StageSnapshot(title: "Вождение", condition: "Инструктор допустил", closedAt: m(-70000)),
+            StageSnapshot(title: "Экзамен в ГИБДД", condition: "Права на руках", closedAt: m(-55000))
+        ], createdAt: m(-150000), completedAt: m(-55000))
+        for g in [ritm, english, license] { _ = try? store.createGoal(g, isDemo: true) }
+        let goalTasks: [TaskSnapshot] = [
+            TaskSnapshot(title: "Собрать тестовый виджет", status: .todo, startAt: day(1, 12, 0), dueAt: day(1, 13, 0),
+                         createdAt: m(-200), goalID: ritm.id, stageID: ritm.stages[2].id),
+            TaskSnapshot(title: "Нарисовать макет виджета", status: .done, startAt: m(-300), dueAt: m(-250),
+                         takenAt: m(-290), completedAt: m(-240), createdAt: m(-310), goalID: ritm.id, stageID: ritm.stages[2].id),
+            TaskSnapshot(title: "Описать формат целей в JSON", status: .backlog, soft: .week(containing: now),
+                         createdAt: m(-190), goalID: ritm.id, stageID: ritm.stages[3].id),
+            TaskSnapshot(title: "30 минут разговорного", status: .todo, startAt: m(300), dueAt: m(330),
+                         createdAt: m(-180), goalID: english.id, stageID: english.stages[1].id)
+        ]
+        for t in tasks + goalTasks {
             if t.status == .doing {
                 store.context.insert(TaskItem(t, isDemo: true))
             } else {

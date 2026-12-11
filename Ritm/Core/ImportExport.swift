@@ -4,7 +4,25 @@ import Foundation
 struct TaskFile: Codable {
     var schema: Int
     var mode: String?
-    var tasks: [TaskDTO]
+    var goals: [GoalDTO]?
+    var tasks: [TaskDTO]?
+}
+
+struct GoalDTO: Codable, Equatable {
+    var id: String?
+    var title: String?
+    var notes: String?
+    var stages: [StageDTO]?
+    var createdAt: String?
+}
+
+struct StageDTO: Codable, Equatable {
+    var id: String?
+    var title: String?
+    var condition: String?
+    /// Этап уже закрыт. Закрытые этапы — подряд с первого.
+    var closed: Bool?
+    var closedAt: String?
 }
 
 struct TaskDTO: Codable, Equatable {
@@ -18,6 +36,10 @@ struct TaskDTO: Codable, Equatable {
     var takenAt: String?
     var completedAt: String?
     var createdAt: String?
+    /// id или название цели — из этого же файла или уже существующей
+    var goal: String?
+    /// Номер этапа в цели, с 1
+    var stage: Int?
 }
 
 struct SoftDTO: Codable, Equatable {
@@ -32,6 +54,8 @@ enum ImportMode: String {
 /// Что получится после импорта. Ничего не применяет само — применяет хранилище целиком или никак.
 struct ImportPlan: Equatable {
     var mode: ImportMode
+    /// Новые и обновлённые цели
+    var goals: [GoalSnapshot] = []
     /// Новые и обновлённые задачи (обновлённые — с тем же id)
     var upserts: [TaskSnapshot]
     var newCount: Int
@@ -44,9 +68,10 @@ struct ImportFailure: Error, Equatable, LocalizedError {
 }
 
 enum TaskImporter {
-    static let currentSchema = 1
+    static let currentSchema = 2
+    static let supportedSchemas: Set<Int> = [1, 2]
 
-    static func plan(_ data: Data, existing: [TaskSnapshot], now: Date = .now,
+    static func plan(_ data: Data, existing: [TaskSnapshot], existingGoals: [GoalSnapshot] = [], now: Date = .now,
                      _ cal: Calendar = RitmCalendar.calendar) -> Result<ImportPlan, ImportFailure> {
         let file: TaskFile
         do {
@@ -55,8 +80,8 @@ enum TaskImporter {
             return .failure(ImportFailure(messages: ["Файл не похож на JSON трекера: \(describe(error))"]))
         }
         var errors: [String] = []
-        if file.schema != currentSchema {
-            errors.append("Версия схемы \(file.schema) не поддерживается, нужна \(currentSchema)")
+        if !supportedSchemas.contains(file.schema) {
+            errors.append("Версия схемы \(file.schema) не поддерживается, нужна 1 или 2")
         }
         let mode: ImportMode
         if let m = file.mode {
@@ -67,14 +92,77 @@ enum TaskImporter {
         } else {
             mode = .merge
         }
-        if file.tasks.isEmpty { errors.append("В файле нет задач") }
+        let fileTasks = file.tasks ?? []
+        let fileGoals = file.goals ?? []
+        if fileTasks.isEmpty && fileGoals.isEmpty { errors.append("В файле нет ни задач, ни целей") }
+        if file.schema == 1 && !fileGoals.isEmpty { errors.append("Цели появились в schema 2 — поставь \"schema\": 2") }
+
+        // --- цели
+        let goalsByID = Dictionary(existingGoals.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
+        var goalsOut: [GoalSnapshot] = []
+        var seenGoals = Set<UUID>()
+        for (i, dto) in fileGoals.enumerated() {
+            let title = (dto.title ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            let label = title.isEmpty ? "Цель \(i + 1)" : "Цель \(i + 1) «\(title)»"
+            var e: [String] = []
+            if title.isEmpty { e.append("\(label): нет title") }
+            var id = UUID()
+            var old: GoalSnapshot?
+            if let raw = dto.id {
+                if let u = UUID(uuidString: raw) { id = u; if mode == .merge { old = goalsByID[u] } }
+                else { e.append("\(label): id «\(raw)» — не UUID") }
+            }
+            if seenGoals.contains(id) { e.append("\(label): id повторяется в файле") }
+            seenGoals.insert(id)
+            let stageDTOs = dto.stages ?? []
+            if stageDTOs.isEmpty { e.append("\(label): нужен хотя бы один этап в stages") }
+            var stages: [StageSnapshot] = []
+            var openSeen = false
+            for (j, sd) in stageDTOs.enumerated() {
+                let st = (sd.title ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+                if st.isEmpty { e.append("\(label): у этапа \(j + 1) нет title") }
+                var closedAt: Date?
+                if let raw = sd.closedAt {
+                    if let d = parseDateTime(raw) { closedAt = d } else { e.append("\(label): этап \(j + 1): closedAt «\(raw)» — нужен ISO 8601 с часовым поясом") }
+                }
+                let closed = (sd.closed ?? false) || closedAt != nil
+                if closed && openSeen { e.append("\(label): этап \(j + 1) закрыт после открытого — этапы закрываются по порядку") }
+                if !closed { openSeen = true }
+                var sid = UUID()
+                if let raw = sd.id {
+                    if let u = UUID(uuidString: raw) { sid = u } else { e.append("\(label): этап \(j + 1): id «\(raw)» — не UUID") }
+                } else if let o = old, j < o.stages.count, o.stages[j].title == st {
+                    sid = o.stages[j].id   // тот же этап на том же месте — сохраняем привязки задач
+                }
+                stages.append(StageSnapshot(id: sid, title: st, condition: sd.condition ?? "", closedAt: closed ? (closedAt ?? now) : nil))
+            }
+            var created: Date?
+            if let raw = dto.createdAt {
+                if let d = parseDateTime(raw) { created = d } else { e.append("\(label): createdAt «\(raw)» — нужен ISO 8601 с часовым поясом") }
+            }
+            if !e.isEmpty { errors += e; continue }
+            let g = GoalRules.normalized(GoalSnapshot(id: id, title: title, notes: dto.notes ?? old?.notes ?? "", stages: stages,
+                                                      createdAt: created ?? old?.createdAt ?? now, completedAt: nil), now: now)
+            goalsOut.append(g)
+        }
+        // цели, на которые могут ссылаться задачи: из файла и (в merge) существующие
+        var goalPool = goalsOut
+        if mode == .merge {
+            let fileIDs = Set(goalsOut.map(\.id))
+            goalPool += existingGoals.filter { !fileIDs.contains($0.id) }
+        }
+        func findGoal(_ ref: String) -> [GoalSnapshot] {
+            if let u = UUID(uuidString: ref) { return goalPool.filter { $0.id == u } }
+            let key = ref.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            return goalPool.filter { $0.title.lowercased() == key }
+        }
 
         let byID = Dictionary(existing.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
         var seen = Set<UUID>()
         var result: [TaskSnapshot] = []
         var newCount = 0, updatedCount = 0
 
-        for (i, dto) in file.tasks.enumerated() {
+        for (i, dto) in fileTasks.enumerated() {
             let n = "Задача \(i + 1)"
             var e: [String] = []
             let title = (dto.title ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
@@ -141,6 +229,22 @@ enum TaskImporter {
                 }
             }
 
+            var goalID: UUID? = nil, stageID: UUID? = nil
+            if let ref = dto.goal {
+                let found = findGoal(ref)
+                if found.isEmpty { e.append("\(label): цель «\(ref)» не найдена ни в файле, ни в приложении") }
+                else if found.count > 1 { e.append("\(label): целей с названием «\(ref)» несколько — укажи id") }
+                else {
+                    goalID = found[0].id
+                    if let n = dto.stage {
+                        if n >= 1 && n <= found[0].stages.count { stageID = found[0].stages[n - 1].id }
+                        else { e.append("\(label): в цели «\(found[0].title)» нет этапа \(n), их \(found[0].stages.count)") }
+                    }
+                }
+            } else if dto.stage != nil {
+                e.append("\(label): stage указан без goal")
+            }
+
             if !e.isEmpty { errors += e; continue }
 
             var t = TaskSnapshot(id: id, title: title, notes: dto.notes ?? old?.notes ?? "", status: status,
@@ -150,7 +254,9 @@ enum TaskImporter {
                                  takenAt: status == .doing ? (taken ?? old?.takenAt ?? now) : (status == .done ? taken : nil),
                                  completedAt: status == .done ? (completed ?? old?.completedAt ?? now) : nil,
                                  createdAt: created ?? old?.createdAt ?? now,
-                                 updatedAt: now)
+                                 updatedAt: now,
+                                 goalID: dto.goal == nil ? old?.goalID : goalID,
+                                 stageID: dto.goal == nil ? old?.stageID : stageID)
             if dto.notes == nil, let old { t.notes = old.notes }
             if old != nil { updatedCount += 1 } else { newCount += 1 }
             result.append(t)
@@ -168,7 +274,7 @@ enum TaskImporter {
         }
 
         if !errors.isEmpty { return .failure(ImportFailure(messages: errors)) }
-        return .success(ImportPlan(mode: mode, upserts: result, newCount: newCount, updatedCount: updatedCount))
+        return .success(ImportPlan(mode: mode, goals: goalsOut, upserts: result, newCount: newCount, updatedCount: updatedCount))
     }
 
     static func parseDateTime(_ s: String) -> Date? {
@@ -200,7 +306,7 @@ enum TaskImporter {
 }
 
 enum TaskExporter {
-    static func export(_ tasks: [TaskSnapshot], timeZone: TimeZone = .current) throws -> Data {
+    static func export(_ tasks: [TaskSnapshot], goals: [GoalSnapshot] = [], timeZone: TimeZone = .current) throws -> Data {
         let f = ISO8601DateFormatter()
         f.formatOptions = [.withInternetDateTime]
         f.timeZone = timeZone
@@ -211,15 +317,26 @@ enum TaskExporter {
             let c = cal.dateComponents([.year, .month, .day], from: d)
             return String(format: "%04d-%02d-%02d", c.year!, c.month!, c.day!)
         }
-        let dtos = tasks.sorted { $0.createdAt < $1.createdAt }.map { t in
-            TaskDTO(id: t.id.uuidString, title: t.title, notes: t.notes.isEmpty ? nil : t.notes,
-                    status: t.status.rawValue, startAt: s(t.startAt), dueAt: s(t.dueAt),
-                    soft: t.soft.map { SoftDTO(kind: $0.kind.rawValue, start: day($0.start)) },
-                    takenAt: s(t.takenAt), completedAt: s(t.completedAt), createdAt: s(t.createdAt))
+        let byGoal = Dictionary(goals.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
+        let dtos = tasks.sorted { $0.createdAt < $1.createdAt }.map { t -> TaskDTO in
+            let g = t.goalID.flatMap { byGoal[$0] }
+            return TaskDTO(id: t.id.uuidString, title: t.title, notes: t.notes.isEmpty ? nil : t.notes,
+                           status: t.status.rawValue, startAt: s(t.startAt), dueAt: s(t.dueAt),
+                           soft: t.soft.map { SoftDTO(kind: $0.kind.rawValue, start: day($0.start)) },
+                           takenAt: s(t.takenAt), completedAt: s(t.completedAt), createdAt: s(t.createdAt),
+                           goal: g?.id.uuidString, stage: g.flatMap { g in t.stageID.flatMap { g.number(of: $0) } })
+        }
+        let goalDTOs = goals.sorted { $0.createdAt < $1.createdAt }.map { g in
+            GoalDTO(id: g.id.uuidString, title: g.title, notes: g.notes.isEmpty ? nil : g.notes,
+                    stages: g.stages.map { StageDTO(id: $0.id.uuidString, title: $0.title,
+                                                    condition: $0.condition.isEmpty ? nil : $0.condition,
+                                                    closed: $0.isClosed ? true : nil, closedAt: s($0.closedAt)) },
+                    createdAt: s(g.createdAt))
         }
         let enc = JSONEncoder()
         enc.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
-        return try enc.encode(TaskFile(schema: TaskImporter.currentSchema, mode: nil, tasks: dtos))
+        return try enc.encode(TaskFile(schema: TaskImporter.currentSchema, mode: nil,
+                                       goals: goalDTOs.isEmpty ? nil : goalDTOs, tasks: dtos))
     }
 }
 
@@ -232,13 +349,17 @@ enum ImportInstruction {
         return """
         Сделай JSON для импорта в мой таск-трекер «Ритм».
         Сейчас: \(f.string(from: now)).
-        Формат: {"schema":1,"mode":"merge","tasks":[...]}.
+        Формат: {"schema":2,"mode":"merge","goals":[...],"tasks":[...]}.
         Поля задачи:
         - title — название (обязательно)
         - notes — описание (необязательно)
         - status — backlog | todo | doing | done
         - startAt и dueAt — ISO 8601 с часовым поясом (+03:00), обязательны для todo и doing, dueAt позже startAt
         - soft — {"kind":"week"|"month","start":"ГГГГ-ММ-ДД"} — только для backlog: примерный период без точного времени; start — понедельник недели или 1-е число месяца
+        - goal — название или id цели (из goals этого файла или уже существующей), stage — номер этапа с 1; без цели — не указывай
+        Цели (goals, если просят):
+        - title, notes, stages — этапы по порядку от старта к концу: {"title":"…","condition":"условие закрытия этапа"}
+        - закрытые этапы — "closed": true, только подряд с первого
         Правила: id не придумывай. Нет времени — ставь backlog; есть примерный период («на следующей неделе», «в январе») — добавь soft. doing — не больше одной задачи.
         Верни только JSON, без пояснений.
         Список задач:

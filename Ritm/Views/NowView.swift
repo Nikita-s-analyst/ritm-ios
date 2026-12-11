@@ -115,6 +115,7 @@ struct NowView: View {
     @ViewBuilder
     private func content(now: Date) -> some View {
         let all = store.snapshots()
+        let goals = store.goals()
         let current = all.first { $0.status == .doing }
         let next = all.filter { $0.status == .todo }.sorted { ($0.startAt ?? .distantFuture) < ($1.startAt ?? .distantFuture) }
 
@@ -125,6 +126,7 @@ struct NowView: View {
 
                 if let current {
                     CurrentCard(task: current, now: now,
+                                goalLabel: GoalRules.label(goalID: current.goalID, stageID: current.stageID, goals: goals),
                                 onDone: { run { try store.complete(current.id) } },
                                 onSnooze: { d in run { try store.snooze(current.id, by: d) } },
                                 onOpen: { editing = current })
@@ -144,6 +146,7 @@ struct NowView: View {
                 }
                 ForEach(next) { t in
                     TodoRow(task: t, now: now,
+                            goalLabel: GoalRules.label(goalID: t.goalID, stageID: t.stageID, goals: goals),
                             onTake: { take(t.id) },
                             onOpen: { editing = t })
                 }
@@ -198,6 +201,7 @@ struct LinkRow: View {
 struct CurrentCard: View {
     let task: TaskSnapshot
     let now: Date
+    var goalLabel: String? = nil
     let onDone: () -> Void
     let onSnooze: (TimeInterval) -> Void
     let onOpen: () -> Void
@@ -219,6 +223,12 @@ struct CurrentCard: View {
             .buttonStyle(.plain)
             .accessibilityIdentifier("currentTitle")
             Text(timeLine).font(.subheadline).foregroundStyle(Color(white: 0.8))
+            if let goalLabel {
+                Text(goalLabel).font(.caption.weight(.semibold)).foregroundStyle(Color(white: 0.8))
+                    .padding(.horizontal, 10).padding(.vertical, 4)
+                    .background(Color.white.opacity(0.08), in: Capsule())
+                    .accessibilityIdentifier("goalChip")
+            }
             HStack(spacing: 10) {
                 Button(action: onDone) {
                     Text("Готово").font(.body.weight(.bold)).frame(maxWidth: .infinity)
@@ -255,6 +265,7 @@ struct CurrentCard: View {
 struct TodoRow: View {
     let task: TaskSnapshot
     let now: Date
+    var goalLabel: String? = nil
     let onTake: () -> Void
     let onOpen: () -> Void
 
@@ -272,6 +283,10 @@ struct TodoRow: View {
                     VStack(alignment: .leading, spacing: 6) {
                         Text(task.title).font(.body.weight(.semibold)).multilineTextAlignment(.leading)
                             .foregroundStyle(.primary)
+                        if let goalLabel {
+                            Text(goalLabel).font(.caption).foregroundStyle(Theme.secondaryText).lineLimit(1)
+                                .accessibilityIdentifier("goalChip")
+                        }
                         if burning, let s = task.startAt {
                             Chip(text: "Пора · \(Minutes.text(from: s, to: now))", color: Theme.accent)
                         }

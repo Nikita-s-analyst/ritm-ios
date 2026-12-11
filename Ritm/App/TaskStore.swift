@@ -40,6 +40,7 @@ final class TaskStore: ObservableObject {
         var s = s
         s.title = s.title.trimmingCharacters(in: .whitespacesAndNewlines)
         try TaskRules.validate(s)
+        try GoalRules.checkLink(goalID: s.goalID, stageID: s.stageID, goals: goals())
         if s.status == .doing, let other = TaskRules.inProgress(snapshots(), except: s.id) {
             throw RuleError.anotherInProgress(other.id)
         }
@@ -55,6 +56,7 @@ final class TaskStore: ObservableObject {
         s.title = s.title.trimmingCharacters(in: .whitespacesAndNewlines)
         s.updatedAt = now()
         try TaskRules.validate(s)
+        try GoalRules.checkLink(goalID: s.goalID, stageID: s.stageID, goals: goals())
         if s.status == .doing, let other = TaskRules.inProgress(snapshots(), except: s.id) {
             throw RuleError.anotherInProgress(other.id)
         }
@@ -96,6 +98,15 @@ final class TaskStore: ObservableObject {
     func apply(_ plan: ImportPlan) {
         if plan.mode == .replace {
             for item in items() { context.delete(item) }
+            for g in goalItems() { context.delete(g) }
+        }
+        for g in plan.goals {
+            if plan.mode == .merge, let item = goalItem(g.id) {
+                item.apply(g)
+                item.isDemo = false
+            } else {
+                context.insert(GoalItem(g))
+            }
         }
         for s in plan.upserts {
             if plan.mode == .merge, let item = item(s.id) {
@@ -110,10 +121,74 @@ final class TaskStore: ObservableObject {
 
     func removeDemo() {
         for item in items() where item.isDemo { context.delete(item) }
+        for g in goalItems() where g.isDemo { context.delete(g) }
         commit()
     }
 
-    var hasDemo: Bool { items().contains { $0.isDemo } }
+    var hasDemo: Bool { items().contains { $0.isDemo } || goalItems().contains { $0.isDemo } }
+
+    // MARK: цели
+
+    func goalItems() -> [GoalItem] {
+        (try? context.fetch(FetchDescriptor<GoalItem>(sortBy: [SortDescriptor(\.createdAt)]))) ?? []
+    }
+
+    func goals() -> [GoalSnapshot] { goalItems().map(\.snapshot) }
+
+    func goalItem(_ id: UUID) -> GoalItem? {
+        var d = FetchDescriptor<GoalItem>(predicate: #Predicate { $0.id == id })
+        d.fetchLimit = 1
+        return try? context.fetch(d).first
+    }
+
+    func goal(_ id: UUID) -> GoalSnapshot? { goalItem(id)?.snapshot }
+
+    func tasks(ofGoal id: UUID) -> [TaskSnapshot] { snapshots().filter { $0.goalID == id } }
+
+    @discardableResult
+    func createGoal(_ g: GoalSnapshot, isDemo: Bool = false) throws -> GoalSnapshot {
+        let n = GoalRules.normalized(g, now: now())
+        try GoalRules.validate(n)
+        context.insert(GoalItem(n, isDemo: isDemo))
+        commit()
+        return n
+    }
+
+    /// Правка цели: название, описание, этапы. Задачи удалённых этапов остаются в цели «без этапа».
+    func updateGoal(_ g: GoalSnapshot) throws {
+        guard let item = goalItem(g.id) else { return }
+        let n = GoalRules.normalized(g, now: now())
+        try GoalRules.validate(n)
+        let kept = Set(n.stages.map(\.id))
+        for t in items() where t.goalID == g.id {
+            if let st = t.stageID, !kept.contains(st) { t.stageID = nil }
+        }
+        item.apply(n)
+        commit()
+    }
+
+    func closeStage(_ goalID: UUID) throws {
+        guard let item = goalItem(goalID) else { return }
+        item.apply(try GoalRules.closeCurrent(item.snapshot, now: now()))
+        commit()
+    }
+
+    func reopenStage(_ goalID: UUID) throws {
+        guard let item = goalItem(goalID) else { return }
+        item.apply(try GoalRules.reopenLast(item.snapshot))
+        commit()
+    }
+
+    /// Удалить цель. Задачи остаются, но отвязываются.
+    func deleteGoal(_ id: UUID) {
+        guard let item = goalItem(id) else { return }
+        for t in items() where t.goalID == id {
+            t.goalID = nil
+            t.stageID = nil
+        }
+        context.delete(item)
+        commit()
+    }
 
     func refresh() { revision += 1 }
 
