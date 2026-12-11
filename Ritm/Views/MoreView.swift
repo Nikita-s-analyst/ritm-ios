@@ -18,7 +18,12 @@ struct MoreView: View {
     @State private var pendingReplace: ImportPlan?
     @State private var message: String?
     @State private var copied = false
-    @State private var path: [String] = ["archive", "backlog", "done", "goalsDone"].contains(LaunchArgs.screen ?? "") ? [LaunchArgs.screen!] : []
+    /// NavigationPath, а не [String]: отсюда открываются и разделы (строки), и цели (UUID)
+    @State private var path: NavigationPath = {
+        var p = NavigationPath()
+        if let s = LaunchArgs.screen, ["archive", "backlog", "done", "goalsDone"].contains(s) { p.append(s) }
+        return p
+    }()
 
     var body: some View {
         NavigationStack(path: $path) {
