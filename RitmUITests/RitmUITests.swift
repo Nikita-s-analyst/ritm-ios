@@ -20,6 +20,17 @@ final class RitmUITests: XCTestCase {
         app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", text)).firstMatch
     }
 
+    /// Список ленивый: строки ниже экрана не существуют, пока до них не долистать
+    private func scrolledTo(_ app: XCUIApplication, _ id: String) -> XCUIElement {
+        let el = element(app, id)
+        var tries = 0
+        while !(el.exists && el.isHittable) && tries < 6 {
+            app.swipeUp()
+            tries += 1
+        }
+        return el
+    }
+
     private func waitGone(_ el: XCUIElement, timeout: TimeInterval = 5) -> Bool {
         let exp = expectation(for: NSPredicate(format: "exists == false"), evaluatedWith: el)
         return XCTWaiter().wait(for: [exp], timeout: timeout) == .completed
@@ -199,10 +210,11 @@ final class RitmUITests: XCTestCase {
         XCTAssertTrue(element(app, "copyInstruction").waitForExistence(timeout: 10))
         element(app, "copyInstruction").tap()
         XCTAssertTrue(app.buttons["Скопировано"].waitForExistence(timeout: 3))
-        XCTAssertTrue(element(app, "plannedCount").exists)
         element(app, "archiveLink").tap()
         XCTAssertTrue(app.navigationBars["Архив"].waitForExistence(timeout: 5))
         XCTAssertTrue(labeled(app, "Переподписать приложения").waitForExistence(timeout: 3), "закрытая больше суток назад — в архиве")
+        app.navigationBars.buttons.firstMatch.tap()
+        XCTAssertTrue(scrolledTo(app, "plannedCount").exists, "диагностика пинков на месте")
     }
 
     func testDoneListInMore() {
@@ -219,8 +231,9 @@ final class RitmUITests: XCTestCase {
 
     func testTestTaskCreated() {
         let app = launch(demo: false, screen: "more")
-        let btn = element(app, "testTask")
-        XCTAssertTrue(btn.waitForExistence(timeout: 10))
+        XCTAssertTrue(element(app, "copyInstruction").waitForExistence(timeout: 10))
+        let btn = scrolledTo(app, "testTask")
+        XCTAssertTrue(btn.exists)
         btn.tap()
         let ok = app.alerts.buttons["Ок"]
         XCTAssertTrue(ok.waitForExistence(timeout: 5))
