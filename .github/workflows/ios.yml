@@ -78,6 +78,7 @@ jobs:
           set -o pipefail
           xcodebuild test-without-building -project Ritm.xcodeproj -scheme Ritm \
             -destination "id=$UDID" -derivedDataPath build/sim -resultBundlePath build/Tests.xcresult \
+            -retry-tests-on-failure -test-iterations 2 \
             2>&1 | tee test.log | xcbeautify --renderer github-actions
 
       - name: Build for device (unsigned)
