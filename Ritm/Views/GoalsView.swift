@@ -357,6 +357,7 @@ struct GoalFormView: View {
     @State private var stages: [StageSnapshot]
     @State private var error: String?
     @State private var confirmDelete = false
+    @State private var confirmDeleteAll = false
 
     init(mode: Mode) {
         self.mode = mode
@@ -371,6 +372,8 @@ struct GoalFormView: View {
             _stages = State(initialValue: g.stages)
         }
     }
+
+    private var goalTaskCount: Int { existing.map { store.taskCount(goal: $0.id) } ?? 0 }
 
     private var existing: GoalSnapshot? {
         if case .edit(let g) = mode { return g }
@@ -424,8 +427,14 @@ struct GoalFormView: View {
                     Section {
                         Button("Удалить цель", role: .destructive) { confirmDelete = true }
                             .accessibilityIdentifier("deleteGoal")
+                        if goalTaskCount > 0 {
+                            Button("Удалить цель вместе с задачами", role: .destructive) { confirmDeleteAll = true }
+                                .accessibilityIdentifier("deleteGoalWithTasks")
+                        }
                     } footer: {
-                        Text("Задачи цели не удалятся — просто станут обычными.")
+                        Text(goalTaskCount > 0
+                             ? "«Удалить цель» — задачи останутся обычными. «Вместе с задачами» — удалятся и задачи цели (\(goalTaskCount)), включая выполненные."
+                             : "У цели нет задач.")
                     }
                 }
             }
@@ -442,6 +451,16 @@ struct GoalFormView: View {
                     if let id = existing?.id { store.deleteGoal(id) }
                     dismiss()
                 }
+            }
+            .confirmationDialog("Удалить цель и \(goalTaskCount) \(plural(goalTaskCount, "задачу", "задачи", "задач"))?",
+                                isPresented: $confirmDeleteAll, titleVisibility: .visible) {
+                Button("Удалить всё", role: .destructive) {
+                    if let id = existing?.id { store.deleteGoal(id, withTasks: true) }
+                    dismiss()
+                }
+                .accessibilityIdentifier("confirmDeleteAll")
+            } message: {
+                Text("Задачи удалятся насовсем, их пинки отменятся. Это не отменить.")
             }
         }
     }

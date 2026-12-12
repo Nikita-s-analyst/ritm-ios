@@ -504,3 +504,68 @@ final class ImportOrderTests: XCTestCase {
         XCTAssertEqual(plan.upserts.shuffled().sorted(by: TaskOrder.byStart).map(\.title), ["А", "Б", "В"])
     }
 }
+
+final class NowScopeTests: XCTestCase {
+    func testTodayIncludesOverdueFromYesterdayAndLateToday() {
+        let now = T.at(18)
+        let yesterday = T.todo("Вчерашняя", start: T.at(15, day: -1), due: T.at(16, day: -1))
+        let late = T.todo("Поздняя", start: T.at(23, 30), due: T.at(0, 30, day: 1))
+        let tomorrow = T.todo("Завтрашняя", start: T.at(0, 30, day: 1), due: T.at(1, day: 1))
+        let backlog = TaskSnapshot(title: "Бэклог", status: .backlog)
+        let shown = NowScope.today([tomorrow, late, backlog, yesterday], now: now, T.cal).map(\.title)
+        XCTAssertEqual(shown, ["Вчерашняя", "Поздняя"], "граница — полночь, просрочка остаётся, порядок по началу")
+    }
+
+    func testUpcomingLooksIntoFutureDays() {
+        let tomorrow = T.todo("Завтрашняя", start: T.at(10, day: 1), due: T.at(11, day: 1))
+        let later = T.todo("Через неделю", start: T.at(10, day: 7), due: T.at(11, day: 7))
+        XCTAssertEqual(NowScope.upcoming([later, tomorrow])?.title, "Завтрашняя")
+        XCTAssertTrue(NowScope.today([later, tomorrow], now: T.at(20), T.cal).isEmpty)
+        XCTAssertNil(NowScope.upcoming([TaskSnapshot(title: "Б", status: .backlog)]))
+    }
+}
+
+final class StrictContractTests: XCTestCase {
+    private func fail(_ s: String) -> [String] {
+        guard case .failure(let f) = TaskImporter.plan(Data(s.utf8), existing: []) else { XCTFail("должно упасть"); return [] }
+        return f.messages
+    }
+
+    func testTypoInTaskFieldRejectedWithHint() {
+        let m = fail(#"{"schema":2,"tasks":[{"title":"Почта","notse":"x","status":"backlog"}]}"#)
+        XCTAssertEqual(m, ["Задача 1 «Почта»: неизвестное поле «notse» — может, notes?"])
+    }
+
+    func testUnknownFieldsEverywhere() {
+        let m = fail(#"""
+        {"schema":2,"priority":1,
+         "goals":[{"title":"Ц","color":"red","stages":[{"title":"1","deadline":"x"}]}],
+         "tasks":[{"title":"А","status":"backlog","soft":{"kind":"week","start":"2026-12-14","end":"x"}}]}
+        """#)
+        XCTAssertTrue(m.contains("Файл: неизвестное поле «priority»"))
+        XCTAssertTrue(m.contains { $0.hasPrefix("Цель 1 «Ц»: неизвестное поле «color»") })
+        XCTAssertTrue(m.contains { $0.hasPrefix("Цель 1 «Ц», этап 1: неизвестное поле «deadline»") })
+        XCTAssertTrue(m.contains { $0.hasPrefix("Задача 1 «А», soft: неизвестное поле «end»") })
+    }
+
+    func testNoHintForFarName() {
+        XCTAssertNil(TaskImporter.closest("priority", in: TaskImporter.taskKeys))
+        XCTAssertEqual(TaskImporter.closest("statu", in: TaskImporter.taskKeys), "status")
+    }
+
+    func testExportPassesStrictImport() throws {
+        let g = GoalSnapshot(title: "Цель", stages: [StageSnapshot(title: "1", condition: "у", closedAt: T.at(9)), StageSnapshot(title: "2")])
+        let tasks = [T.todo("А", start: T.at(10), due: T.at(11)),
+                     TaskSnapshot(title: "Б", notes: "н", status: .backlog, soft: .week(containing: T.at(10)), goalID: g.id, stageID: g.stages[1].id)]
+        let data = try TaskExporter.export(tasks, goals: [g])
+        XCTAssertEqual(TaskImporter.unknownFieldErrors(data), [])
+        XCTAssertNoThrow(try TaskImporter.plan(data, existing: [], existingGoals: []).get())
+    }
+
+    func testExtractJSONFromClaudeAnswer() throws {
+        let text = "Вот JSON:\n```json\n{\"schema\":2,\"tasks\":[{\"title\":\"А\",\"status\":\"backlog\"}]}\n```\nГотово!"
+        let data = try XCTUnwrap(TaskImporter.extractJSON(text))
+        XCTAssertEqual(try TaskImporter.plan(data, existing: []).get().newCount, 1)
+        XCTAssertNil(TaskImporter.extractJSON("тут нет json"))
+    }
+}

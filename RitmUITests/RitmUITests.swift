@@ -63,8 +63,12 @@ final class RitmUITests: XCTestCase {
         title.tap()
         title.typeText("Позвонить в банк")
         element(app, "saveTask").tap()
-        XCTAssertTrue(labeled(app, "Позвонить в банк").waitForExistence(timeout: 5), "задача появилась в «Дальше»")
-        XCTAssertTrue(element(app, "takeButton").exists)
+        XCTAssertTrue(labeled(app, "Позвонить в банк").waitForExistence(timeout: 5), "задача появилась на «Сейчас»")
+        // время по умолчанию — следующий час; после 23:00 по Москве это уже завтра, и в «Дальше» её нет
+        var msk = Calendar(identifier: .gregorian); msk.timeZone = TimeZone(identifier: "Europe/Moscow")!
+        if msk.component(.hour, from: Date()) < 23 {
+            XCTAssertTrue(element(app, "takeButton").exists)
+        }
     }
 
     func testCreateWithoutTitleShowsError() {
@@ -260,6 +264,20 @@ final class RitmUITests: XCTestCase {
         reopen.tap()
         let p2 = NSPredicate(format: "label == %@", "Закрыто 2 из 5")
         XCTAssertEqual(XCTWaiter().wait(for: [expectation(for: p2, evaluatedWith: progress)], timeout: 5), .completed)
+    }
+
+    func testDeleteGoalWithTasks() {
+        let app = launch(screen: "goal")
+        XCTAssertTrue(element(app, "goalProgressText").waitForExistence(timeout: 10))
+        element(app, "editGoal").tap()
+        XCTAssertTrue(element(app, "goalTitleField").waitForExistence(timeout: 5))
+        let both = scrolledTo(app, "deleteGoalWithTasks")
+        XCTAssertTrue(both.exists, "вторая кнопка под «Удалить цель»")
+        both.tap()
+        let confirm = element(app, "confirmDeleteAll")
+        if confirm.waitForExistence(timeout: 3) { confirm.tap() }
+        else { app.buttons.matching(NSPredicate(format: "label == 'Удалить всё'")).lastMatch.tap() }
+        XCTAssertTrue(labeled(app, "Цель удалена").waitForExistence(timeout: 5))
     }
 
     func testCreateGoal() {

@@ -129,6 +129,34 @@ struct TaskSnapshot: Equatable, Identifiable, Sendable {
 
 /// Стабильный порядок: при равенстве главного ключа — по времени создания, затем по id.
 /// Без этого задачи с одинаковым временем начала или статусом прыгали местами.
+/// Русское склонение по числу: plural(5, "задача", "задачи", "задач") → «задач»
+func plural(_ n: Int, _ one: String, _ few: String, _ many: String) -> String {
+    let n10 = n % 10, n100 = n % 100
+    if n10 == 1 && n100 != 11 { return one }
+    if (2...4).contains(n10) && !(12...14).contains(n100) { return few }
+    return many
+}
+
+/// Что показывает экран «Сейчас»: только сегодняшний день, будущее живёт в «Плане»
+enum NowScope {
+    /// Конец сегодняшнего календарного дня (полночь)
+    static func endOfToday(_ now: Date, _ cal: Calendar = RitmCalendar.calendar) -> Date {
+        cal.date(byAdding: .day, value: 1, to: cal.startOfDay(for: now))!
+    }
+
+    /// «К выполнению» с началом до конца сегодняшнего дня. Просрочка с прошлых дней попадает сама.
+    static func today(_ tasks: [TaskSnapshot], now: Date, _ cal: Calendar = RitmCalendar.calendar) -> [TaskSnapshot] {
+        let end = endOfToday(now, cal)
+        return tasks.filter { $0.status == .todo && ($0.startAt.map { $0 < end } ?? false) }
+            .sorted(by: TaskOrder.byStart)
+    }
+
+    /// Ближайшая задача «К выполнению» вообще, в том числе в будущих днях
+    static func upcoming(_ tasks: [TaskSnapshot]) -> TaskSnapshot? {
+        tasks.filter { $0.status == .todo && $0.startAt != nil }.sorted(by: TaskOrder.byStart).first
+    }
+}
+
 enum TaskOrder {
     static func byStart(_ a: TaskSnapshot, _ b: TaskSnapshot) -> Bool {
         let sa = a.startAt ?? .distantFuture, sb = b.startAt ?? .distantFuture

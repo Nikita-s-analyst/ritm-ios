@@ -18,6 +18,7 @@ struct MoreView: View {
     @State private var pendingReplace: ImportPlan?
     @State private var message: String?
     @State private var copied = false
+    @State private var copiedJSON = false
     /// NavigationPath, а не [String]: отсюда открываются и разделы (строки), и цели (UUID)
     @State private var path: NavigationPath = {
         var p = NavigationPath()
@@ -31,8 +32,22 @@ struct MoreView: View {
                 Section {
                     Button("Импорт из JSON") { importing = true }
                         .accessibilityIdentifier("importButton")
+                    HStack {
+                        Text("Импорт из буфера")
+                        Spacer()
+                        // PasteButton — без системного вопроса «Разрешить вставку?» при каждом импорте
+                        PasteButton(payloadType: String.self) { strings in
+                            guard let text = strings.first else { return }
+                            Task { @MainActor in importText(text) }
+                        }
+                        .labelStyle(.titleOnly)
+                        .buttonBorderShape(.capsule)
+                        .accessibilityIdentifier("pasteJSON")
+                    }
                     Button("Экспорт в JSON") { startExport() }
                         .accessibilityIdentifier("exportButton")
+                    Button(copiedJSON ? "JSON скопирован" : "Скопировать JSON") { copyExport() }
+                        .accessibilityIdentifier("copyJSON")
                     Button(copied ? "Скопировано" : "Скопировать инструкцию для Claude") {
                         UIPasteboard.general.string = ImportInstruction.text()
                         copied = true
@@ -41,7 +56,7 @@ struct MoreView: View {
                 } header: {
                     Text("Импорт и экспорт")
                 } footer: {
-                    Text("Инструкцию вставь в чат с Claude, допиши список задач — получишь JSON для импорта. Экспорт заодно служит бэкапом.")
+                    Text("Инструкцию вставь в чат с Claude, допиши список задач — получишь JSON. Скопируй ответ Claude целиком и нажми «Вставить». Экспорт заодно служит бэкапом.")
                 }
 
                 Section("Задачи и цели") {
@@ -169,18 +184,40 @@ struct MoreView: View {
             let access = url.startAccessingSecurityScopedResource()
             defer { if access { url.stopAccessingSecurityScopedResource() } }
             guard let data = try? Data(contentsOf: url) else { message = "Не удалось прочитать файл"; return }
-            switch TaskImporter.plan(data, existing: store.snapshots(), existingGoals: store.goals()) {
-            case .failure(let f):
-                message = "Ничего не импортировано:\n" + f.messages.prefix(15).joined(separator: "\n")
-                    + (f.messages.count > 15 ? "\n…и ещё \(f.messages.count - 15)" : "")
-            case .success(let plan):
-                if plan.mode == .replace {
-                    pendingReplace = plan
-                } else {
-                    store.apply(plan)
-                    message = "Задач добавлено: \(plan.newCount), обновлено: \(plan.updatedCount)"
-                        + (plan.goals.isEmpty ? "" : "\nЦелей загружено: \(plan.goals.count)")
-                }
+            importData(data)
+        }
+    }
+
+    private func importText(_ text: String) {
+        guard let data = TaskImporter.extractJSON(text) else {
+            message = "В буфере нет JSON — скопируй ответ Claude целиком"
+            return
+        }
+        importData(data)
+    }
+
+    private func copyExport() {
+        do {
+            let data = try TaskExporter.export(store.snapshots(), goals: store.goals())
+            UIPasteboard.general.string = String(decoding: data, as: UTF8.self)
+            copiedJSON = true
+        } catch {
+            message = "Экспорт не удался: \(error.localizedDescription)"
+        }
+    }
+
+    private func importData(_ data: Data) {
+        switch TaskImporter.plan(data, existing: store.snapshots(), existingGoals: store.goals()) {
+        case .failure(let f):
+            message = "Ничего не импортировано:\n" + f.messages.prefix(15).joined(separator: "\n")
+                + (f.messages.count > 15 ? "\n…и ещё \(f.messages.count - 15)" : "")
+        case .success(let plan):
+            if plan.mode == .replace {
+                pendingReplace = plan
+            } else {
+                store.apply(plan)
+                message = "Задач добавлено: \(plan.newCount), обновлено: \(plan.updatedCount)"
+                    + (plan.goals.isEmpty ? "" : "\nЦелей загружено: \(plan.goals.count)")
             }
         }
     }

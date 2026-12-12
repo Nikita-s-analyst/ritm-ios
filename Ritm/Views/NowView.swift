@@ -117,7 +117,8 @@ struct NowView: View {
         let all = store.snapshots()
         let goals = store.goals()
         let current = all.first { $0.status == .doing }
-        let next = all.filter { $0.status == .todo }.sorted(by: TaskOrder.byStart)
+        let next = NowScope.today(all, now: now)
+        let upcoming = NowScope.upcoming(all)
 
         ScrollView {
             VStack(alignment: .leading, spacing: 12) {
@@ -133,7 +134,9 @@ struct NowView: View {
                 } else {
                     VStack(alignment: .leading, spacing: 6) {
                         Text("Сейчас ничего не в работе").font(.headline)
-                        Text(next.first.map { "Следующая: \($0.title)" } ?? "Добавь задачу кнопкой «+»")
+                        Text(upcoming.map { u in
+                            "Следующая: \(u.title)" + (u.startAt.map { " · " + RitmCalendar.relative($0, now: now) } ?? "")
+                        } ?? "Добавь задачу кнопкой «+»")
                             .font(.subheadline).foregroundStyle(Theme.secondaryText)
                     }
                     .card()
@@ -142,7 +145,8 @@ struct NowView: View {
 
                 SectionHeader(title: "Дальше", trailing: "К выполнению · \(next.count)")
                 if next.isEmpty {
-                    Text("Нет задач со временем").foregroundStyle(Theme.secondaryText).card()
+                    Text("На сегодня задач нет").foregroundStyle(Theme.secondaryText).card()
+                        .accessibilityIdentifier("todayEmpty")
                 }
                 ForEach(next) { t in
                     TodoRow(task: t, now: now,

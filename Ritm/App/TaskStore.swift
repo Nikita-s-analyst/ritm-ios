@@ -180,15 +180,25 @@ final class TaskStore: ObservableObject {
         commit()
     }
 
-    /// Удалить цель. Задачи остаются, но отвязываются.
-    func deleteGoal(_ id: UUID) {
+    /// Удалить цель. По умолчанию задачи остаются и отвязываются; withTasks — удаляются вместе с ней
+    /// (включая выполненные и архив). Пинки удалённых задач снимаются пересчётом в commit().
+    func deleteGoal(_ id: UUID, withTasks: Bool = false) {
         guard let item = goalItem(id) else { return }
         for t in items() where t.goalID == id {
-            t.goalID = nil
-            t.stageID = nil
+            if withTasks {
+                context.delete(t)
+            } else {
+                t.goalID = nil
+                t.stageID = nil
+            }
         }
         context.delete(item)
         commit()
+    }
+
+    /// Сколько задач привязано к цели (все статусы, архив тоже)
+    func taskCount(goal id: UUID) -> Int {
+        items().filter { $0.goalID == id }.count
     }
 
     func refresh() { revision += 1 }

@@ -185,3 +185,31 @@ final class MigrationTests: XCTestCase {
         XCTAssertThrowsError(try store.create(TaskSnapshot(title: "Б", status: .backlog, goalID: UUID(), stageID: UUID())))
     }
 }
+
+final class GoalDeleteWithTasksTests: XCTestCase {
+    func testDeleteGoalWithTasksRemovesOnlyItsTasks() throws {
+        let container = try Persistence.makeContainer(inMemory: true)
+        let store = TaskStore(context: container.mainContext)
+        let g = try store.createGoal(GoalSnapshot(title: "Цель", stages: [StageSnapshot(title: "1")]))
+        let other = try store.createGoal(GoalSnapshot(title: "Другая", stages: [StageSnapshot(title: "1")]))
+        _ = try store.create(TaskSnapshot(title: "А", status: .backlog, goalID: g.id, stageID: g.stages[0].id))
+        _ = try store.create(TaskSnapshot(title: "Б", status: .done, completedAt: Date(), goalID: g.id))
+        let keep = try store.create(TaskSnapshot(title: "Чужая", status: .backlog, goalID: other.id))
+        let free = try store.create(TaskSnapshot(title: "Без цели", status: .backlog))
+        XCTAssertEqual(store.taskCount(goal: g.id), 2)
+
+        var changed: [TaskSnapshot]?
+        store.onChange = { changed = $0 }
+        store.deleteGoal(g.id, withTasks: true)
+
+        XCTAssertNil(store.goal(g.id))
+        XCTAssertEqual(Set(store.snapshots().map(\.id)), [keep.id, free.id], "удалены только задачи этой цели, включая выполненную")
+        XCTAssertEqual(store.snapshot(keep.id)?.goalID, other.id)
+        XCTAssertEqual(changed?.count, 2, "после удаления пинки пересчитываются по оставшимся задачам")
+    }
+
+    func testPlural() {
+        XCTAssertEqual([1, 2, 5, 11, 12, 21, 22, 25, 111].map { plural($0, "задача", "задачи", "задач") },
+                       ["задача", "задачи", "задач", "задач", "задач", "задача", "задачи", "задач", "задач"])
+    }
+}

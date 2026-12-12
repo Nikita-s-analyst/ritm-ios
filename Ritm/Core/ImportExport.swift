@@ -79,7 +79,7 @@ enum TaskImporter {
         } catch {
             return .failure(ImportFailure(messages: ["Файл не похож на JSON трекера: \(describe(error))"]))
         }
-        var errors: [String] = []
+        var errors: [String] = unknownFieldErrors(data)
         if !supportedSchemas.contains(file.schema) {
             errors.append("Версия схемы \(file.schema) не поддерживается, нужна 1 или 2")
         }
@@ -277,6 +277,76 @@ enum TaskImporter {
         return .success(ImportPlan(mode: mode, goals: goalsOut, upserts: result, newCount: newCount, updatedCount: updatedCount))
     }
 
+    // MARK: строгий контракт — неизвестные поля не игнорируем молча
+
+    static let topKeys: Set<String> = ["schema", "mode", "goals", "tasks"]
+    static let goalKeys: Set<String> = ["id", "title", "notes", "stages", "createdAt"]
+    static let stageKeys: Set<String> = ["id", "title", "condition", "closed", "closedAt"]
+    static let taskKeys: Set<String> = ["id", "title", "notes", "status", "startAt", "dueAt", "soft",
+                                        "takenAt", "completedAt", "createdAt", "goal", "stage"]
+    static let softKeys: Set<String> = ["kind", "start"]
+
+    /// Ошибки вида «Задача 2 «Почта»: неизвестное поле «notse» — может, notes?»
+    static func unknownFieldErrors(_ data: Data) -> [String] {
+        guard let top = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return [] }
+        var out: [String] = []
+        func check(_ obj: [String: Any], _ allowed: Set<String>, _ label: String) {
+            for key in obj.keys.sorted() where !allowed.contains(key) {
+                let hint = closest(key, in: allowed).map { " — может, \($0)?" } ?? ""
+                out.append("\(label): неизвестное поле «\(key)»\(hint)")
+            }
+        }
+        func named(_ base: String, _ obj: [String: Any]) -> String {
+            let t = (obj["title"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            return t.isEmpty ? base : "\(base) «\(t)»"
+        }
+        check(top, topKeys, "Файл")
+        for (i, g) in ((top["goals"] as? [Any]) ?? []).enumerated() {
+            guard let g = g as? [String: Any] else { continue }
+            let label = named("Цель \(i + 1)", g)
+            check(g, goalKeys, label)
+            for (j, st) in ((g["stages"] as? [Any]) ?? []).enumerated() {
+                if let st = st as? [String: Any] { check(st, stageKeys, "\(label), этап \(j + 1)") }
+            }
+        }
+        for (i, t) in ((top["tasks"] as? [Any]) ?? []).enumerated() {
+            guard let t = t as? [String: Any] else { continue }
+            let label = named("Задача \(i + 1)", t)
+            check(t, taskKeys, label)
+            if let soft = t["soft"] as? [String: Any] { check(soft, softKeys, "\(label), soft") }
+        }
+        return out
+    }
+
+    /// Ближайшее допустимое имя, если опечатка небольшая (≤ 2 правки)
+    static func closest(_ key: String, in allowed: Set<String>) -> String? {
+        let best = allowed.map { ($0, distance(key.lowercased(), $0.lowercased())) }.min { $0.1 < $1.1 || ($0.1 == $1.1 && $0.0 < $1.0) }
+        guard let best, best.1 <= 2 else { return nil }
+        return best.0
+    }
+
+    private static func distance(_ a: String, _ b: String) -> Int {
+        let a = Array(a), b = Array(b)
+        if a.isEmpty { return b.count }
+        if b.isEmpty { return a.count }
+        var prev = Array(0...b.count)
+        for i in 1...a.count {
+            var cur = [i] + Array(repeating: 0, count: b.count)
+            for j in 1...b.count {
+                cur[j] = min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + (a[i - 1] == b[j - 1] ? 0 : 1))
+            }
+            prev = cur
+        }
+        return prev[b.count]
+    }
+
+    /// Текст из буфера: Claude часто оборачивает JSON в ```json … ``` или пишет фразу до/после.
+    /// Берём от первой «{» до последней «}».
+    static func extractJSON(_ text: String) -> Data? {
+        guard let a = text.firstIndex(of: "{"), let b = text.lastIndex(of: "}"), a < b else { return nil }
+        return String(text[a...b]).data(using: .utf8)
+    }
+
     /// Время создания для N-й записи файла: «сейчас» + N мс. Списки сортируются по нему,
     /// поэтому порядок задач в файле сохраняется (раньше у всех было одинаковое время — порядок терялся).
     static func orderStamp(_ now: Date, _ index: Int) -> Date {
@@ -366,7 +436,7 @@ enum ImportInstruction {
         Цели (goals, если просят):
         - title, notes, stages — этапы по порядку от старта к концу: {"title":"…","condition":"условие закрытия этапа"}
         - закрытые этапы — "closed": true, только подряд с первого
-        Правила: id не придумывай. Нет времени — ставь backlog; есть примерный период («на следующей неделе», «в январе») — добавь soft. doing — не больше одной задачи.
+        Правила: только перечисленные поля — лишние или с опечаткой импорт не примет. id не придумывай. Нет времени — ставь backlog; есть примерный период («на следующей неделе», «в январе») — добавь soft. doing — не больше одной задачи.
         Верни только JSON, без пояснений.
         Список задач:
         """
