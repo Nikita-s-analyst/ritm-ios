@@ -17,6 +17,7 @@ struct PlanView: View {
 
     var body: some View {
         NavigationStack {
+            ScrollViewReader { proxy in
             ScrollView {
                 VStack(alignment: .leading, spacing: 12) {
                     Picker("Вид", selection: $mode) {
@@ -30,6 +31,11 @@ struct PlanView: View {
                 }
                 .padding(.horizontal, 16)
                 .padding(.bottom, 24)
+            }
+            // сегодняшний день открываем на линии «сейчас», а не на 09:00
+            .onAppear { scrollToNow(proxy) }
+            .onChange(of: selectedDay) { scrollToNow(proxy) }
+            .onChange(of: mode) { scrollToNow(proxy) }
             }
             .navigationTitle("План")
             .toolbar { ToolbarItem(placement: .topBarTrailing) { AddTaskButton(newTask: $newTask) } }
@@ -215,6 +221,13 @@ struct PlanView: View {
         selectedDay = cal.date(byAdding: .day, value: 7 * n, to: selectedDay)!
     }
 
+    private func scrollToNow(_ proxy: ScrollViewProxy) {
+        guard mode == .week, RitmCalendar.calendar.isDateInToday(selectedDay) else { return }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) {
+            withAnimation(.snappy) { proxy.scrollTo("nowAnchor", anchor: UnitPoint(x: 0.5, y: 0.35)) }
+        }
+    }
+
     private func shiftMonth(_ n: Int) {
         monthStart = RitmCalendar.calendar.date(byAdding: .month, value: n, to: monthStart)!
     }
@@ -333,6 +346,11 @@ struct DayTimeline: View {
             }
         }
         .frame(height: height)
+        .overlay(alignment: .top) {
+            if showNow {
+                Color.clear.frame(height: 1).padding(.top, max(0, nowY)).id("nowAnchor")
+            }
+        }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("dayTimeline")
     }
