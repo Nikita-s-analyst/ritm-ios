@@ -320,20 +320,30 @@ enum TaskImporter {
 
     /// Ближайшее допустимое имя, если опечатка небольшая (≤ 2 правки)
     static func closest(_ key: String, in allowed: Set<String>) -> String? {
-        let best = allowed.map { ($0, distance(key.lowercased(), $0.lowercased())) }.min { $0.1 < $1.1 || ($0.1 == $1.1 && $0.0 < $1.0) }
-        guard let best, best.1 <= 2 else { return nil }
-        return best.0
+        let k = key.lowercased()
+        var bestName: String?
+        var bestDist = Int.max
+        for name in allowed.sorted() {
+            let d = distance(k, name.lowercased())
+            if d < bestDist { bestDist = d; bestName = name }
+        }
+        return bestDist <= 2 ? bestName : nil
     }
 
-    private static func distance(_ a: String, _ b: String) -> Int {
-        let a = Array(a), b = Array(b)
+    private static func distance(_ s1: String, _ s2: String) -> Int {
+        let a: [Character] = Array(s1), b: [Character] = Array(s2)
         if a.isEmpty { return b.count }
         if b.isEmpty { return a.count }
-        var prev = Array(0...b.count)
+        var prev: [Int] = Array(0...b.count)
         for i in 1...a.count {
-            var cur = [i] + Array(repeating: 0, count: b.count)
+            var cur: [Int] = Array(repeating: 0, count: b.count + 1)
+            cur[0] = i
             for j in 1...b.count {
-                cur[j] = min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + (a[i - 1] == b[j - 1] ? 0 : 1))
+                let cost: Int = a[i - 1] == b[j - 1] ? 0 : 1
+                let del: Int = prev[j] + 1
+                let ins: Int = cur[j - 1] + 1
+                let sub: Int = prev[j - 1] + cost
+                cur[j] = Swift.min(del, Swift.min(ins, sub))
             }
             prev = cur
         }
