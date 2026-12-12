@@ -11,6 +11,13 @@ final class RitmUITests: XCTestCase {
         return app
     }
 
+    /// Время по умолчанию у новой задачи — следующий час; после 23:00 это уже завтра, и на «Сейчас» её нет.
+    /// Календарь приложения и тестов — часовой пояс симулятора (в CI это UTC), поэтому считаем по нему.
+    private func skipLateEvening() throws {
+        try XCTSkipIf(Calendar.current.component(.hour, from: Date()) >= 23,
+                      "после 23:00 новая задача и возврат «на час позже» попадают на завтра — проверка «Сейчас» не имеет смысла")
+    }
+
     private func element(_ app: XCUIApplication, _ id: String) -> XCUIElement {
         app.descendants(matching: .any).matching(identifier: id).firstMatch
     }
@@ -54,7 +61,8 @@ final class RitmUITests: XCTestCase {
 
     // MARK: создание
 
-    func testCreateTodoTask() {
+    func testCreateTodoTask() throws {
+        try skipLateEvening()
         let app = launch(demo: false)
         XCTAssertTrue(element(app, "emptyCurrent").waitForExistence(timeout: 10))
         element(app, "addTask").tap()
@@ -64,11 +72,7 @@ final class RitmUITests: XCTestCase {
         title.typeText("Позвонить в банк")
         element(app, "saveTask").tap()
         XCTAssertTrue(labeled(app, "Позвонить в банк").waitForExistence(timeout: 5), "задача появилась на «Сейчас»")
-        // время по умолчанию — следующий час; после 23:00 по Москве это уже завтра, и в «Дальше» её нет
-        var msk = Calendar(identifier: .gregorian); msk.timeZone = TimeZone(identifier: "Europe/Moscow")!
-        if msk.component(.hour, from: Date()) < 23 {
-            XCTAssertTrue(element(app, "takeButton").exists)
-        }
+        XCTAssertTrue(element(app, "takeButton").exists)
     }
 
     func testCreateWithoutTitleShowsError() {
@@ -152,7 +156,8 @@ final class RitmUITests: XCTestCase {
         assertAlive(app, "после смены задачи")
     }
 
-    func testTakeWhenBusyReturnsCurrentToTodo() {
+    func testTakeWhenBusyReturnsCurrentToTodo() throws {
+        try skipLateEvening()
         let app = launch()
         XCTAssertTrue(element(app, "currentTitle").waitForExistence(timeout: 10))
         element(app, "takeButton").tap()
@@ -328,7 +333,8 @@ final class RitmUITests: XCTestCase {
         XCTAssertTrue(labeled(app, "0 из 2").exists)
     }
 
-    func testAddTaskToStageAndChipOnNow() {
+    func testAddTaskToStageAndChipOnNow() throws {
+        try skipLateEvening()
         let app = launch(screen: "goal")
         XCTAssertTrue(element(app, "goalProgressText").waitForExistence(timeout: 10))
         scrolledTo(app, "addStageTask").tap()
