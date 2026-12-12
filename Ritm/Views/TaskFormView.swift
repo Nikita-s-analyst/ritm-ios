@@ -29,6 +29,9 @@ struct TaskFormView: View {
     @State private var goalID: UUID?
     @State private var stageID: UUID?
     @FocusState private var titleFocused: Bool
+    @FocusState private var notesFocused: Bool
+    /// Описание показываем отрисованным Markdown, а исходный текст — только когда правишь
+    @State private var editingNotes = false
 
     /// goalID/stageID — подставить цель и этап (кнопка «+ Задача в этап»);
     /// start/due — подставить время (тап по свободному окну на шкале дня)
@@ -296,11 +299,31 @@ struct TaskFormView: View {
 
     private var notesCard: some View {
         VStack(alignment: .leading, spacing: 8) {
-            cardHeader("ОПИСАНИЕ")
-            TextField("Можно со ссылками и Markdown: **жирный**, списки «- »", text: $notes, axis: .vertical)
-                .lineLimit(1...10)
-                .font(.subheadline)
-                .accessibilityIdentifier("notesField")
+            HStack {
+                cardHeader("ОПИСАНИЕ")
+                Spacer()
+                if !notes.isEmpty {
+                    Button(editingNotes ? "Готово" : "Изменить") {
+                        editingNotes.toggle()
+                        notesFocused = editingNotes
+                    }
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(Theme.accent)
+                    .accessibilityIdentifier("editNotes")
+                }
+            }
+            if editingNotes || notes.isEmpty {
+                TextField("Можно со ссылками и Markdown: **жирный**, списки «- »", text: $notes, axis: .vertical)
+                    .lineLimit(1...14)
+                    .font(.subheadline)
+                    .focused($notesFocused)
+                    .accessibilityIdentifier("notesField")
+            } else {
+                NotesText(text: notes)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .contentShape(Rectangle())
+                    .onTapGesture { editingNotes = true; notesFocused = true }
+            }
             let links = Links.find(in: notes)
             if !links.isEmpty {
                 ForEach(Array(links.enumerated()), id: \.offset) { _, url in
