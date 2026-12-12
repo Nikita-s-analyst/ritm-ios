@@ -34,7 +34,7 @@ final class FinanceMathTests: XCTestCase {
     let other = FinCategory(name: "Другое", color: 0x9AA0A8, isCustom: false, order: 6)
 
     func testFreeIsAllTimeMonthIsMonth() {
-        let dec = RitmCalendar.startOfMonth(T.at(12))
+        let dec = RitmCalendar.startOfMonth(T.at(12), T.cal)
         let txs = [Transaction(kind: .income, amount: 100_000_00, date: T.at(12, day: -20)),   // ноябрь
                    Transaction(kind: .income, amount: 165_000_00, date: T.at(12)),
                    Transaction(kind: .expense, amount: 1_000_00, categoryID: food.id, date: T.at(13)),
@@ -50,7 +50,7 @@ final class FinanceMathTests: XCTestCase {
     }
 
     func testByCategoryAndPercents() {
-        let dec = RitmCalendar.startOfMonth(T.at(12))
+        let dec = RitmCalendar.startOfMonth(T.at(12), T.cal)
         let lost = UUID()   // удалённая категория → «Другое»
         let txs = [Transaction(kind: .expense, amount: 600, categoryID: food.id, date: T.at(10)),
                    Transaction(kind: .expense, amount: 300, categoryID: fun.id, date: T.at(11)),
@@ -67,13 +67,13 @@ final class FinanceMathTests: XCTestCase {
 
     func testMonthlyNeededAndEta() {
         let now = T.at(12)
-        let deadline = T.cal.date(byAdding: .month, value: 11, to: RitmCalendar.startOfMonth(now))!
+        let deadline = T.cal.date(byAdding: .month, value: 11, to: RitmCalendar.startOfMonth(now, T.cal))!
         XCTAssertEqual(FinanceMath.monthlyNeeded(target: 500_000_00, saved: 20_000_00, deadline: deadline, now: now, T.cal), 40_000_00,
                        "12 месяцев включая текущий")
         XCTAssertNil(FinanceMath.monthlyNeeded(target: 100, saved: 100, deadline: deadline, now: now, T.cal))
         XCTAssertNil(FinanceMath.monthlyNeeded(target: 100, saved: 0, deadline: nil, now: now, T.cal))
         let eta = FinanceMath.eta(target: 500_000_00, saved: 120_000_00, perMonth: 20_000_00, now: now, T.cal)!
-        XCTAssertEqual(T.cal.dateComponents([.month], from: RitmCalendar.startOfMonth(now), to: eta).month, 19)
+        XCTAssertEqual(T.cal.dateComponents([.month], from: RitmCalendar.startOfMonth(now, T.cal), to: eta).month, 19)
     }
 
     func testByDay() {
@@ -153,7 +153,7 @@ final class FinanceImportTests: XCTestCase {
         let all = cats + [coffee]
         let txs = [Transaction(kind: .expense, amount: 350_00, categoryID: coffee.id, date: T.at(10), note: "Капучино"),
                    Transaction(kind: .income, amount: 165_000_00, date: T.at(11))]
-        let goal = SavingsGoal(title: "Машина", target: 500_000_00, deadline: RitmCalendar.startOfMonth(T.at(12, day: 400)), color: 0xA78BFA)
+        let goal = SavingsGoal(title: "Машина", target: 500_000_00, deadline: RitmCalendar.startOfMonth(T.at(12, day: 400), T.cal), color: 0xA78BFA)
         let moves = [SavingsMove(goalID: goal.id, amount: 20_000_00, date: T.at(12))]
         let data = try FinanceExporter.export(categories: all, transactions: txs, goals: [goal], moves: moves, timeZone: RitmCalendar.moscow)
         XCTAssertEqual(FinanceImporter.unknownFieldErrors(data), [])
