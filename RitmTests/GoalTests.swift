@@ -119,7 +119,7 @@ final class GoalImportTests: XCTestCase {
         let t = TaskSnapshot(title: "Экран", status: .backlog, createdAt: T.at(9, 30), goalID: g.id, stageID: g.stages[1].id)
         let data = try TaskExporter.export([t], goals: [g], timeZone: RitmCalendar.moscow)
         let text = String(decoding: data, as: UTF8.self)
-        XCTAssertTrue(text.contains("\"schema\" : 2"), text)
+        XCTAssertTrue(text.contains("\"schema\" : 3"), text)
         XCTAssertTrue(text.contains("\"stage\" : 2"), text)
         let plan = try TaskImporter.plan(data, existing: [t], existingGoals: [g], now: T.at(12), T.cal).get()
         XCTAssertEqual(plan.goals, [g])

@@ -67,28 +67,45 @@ enum NotesMarkdown {
                 line = String(line.dropFirst(hashes.count + 1))
             }
         }
-        var body = (try? AttributedString(markdown: protectURLs(line),
+        let (masked, urls) = maskURLs(line)
+        var body = (try? AttributedString(markdown: masked,
                                           options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace)))
             ?? AttributedString(line)
+        restoreURLs(&body, urls)
         linkify(&body)
         if heading { body.inlinePresentationIntent = .stronglyEmphasized }
         let lead = indent.isEmpty ? "" : String(repeating: " ", count: min(indent.count, 8))
         return AttributedString(lead + prefix) + body
     }
 
-    /// Подчёркивания и звёздочки внутри адресов — не разметка: экранируем их до разбора
-    private static func protectURLs(_ line: String) -> String {
-        guard let detector = try? NSDataDetector(types: NSTextCheckingResult.CheckingType.link.rawValue) else { return line }
+    /// Адреса прячем за метки до разбора: «_» и «*» внутри адреса — не разметка
+    private static func token(_ i: Int) -> String { "\u{E000}\(i)\u{E001}" }
+
+    private static func maskURLs(_ line: String) -> (String, [String]) {
+        guard let detector = try? NSDataDetector(types: NSTextCheckingResult.CheckingType.link.rawValue) else { return (line, []) }
         var s = line
+        var urls: [String] = []
         let matches = detector.matches(in: line, range: NSRange(line.startIndex..., in: line))
         for m in matches.reversed() {
             guard let r = Range(m.range, in: s) else { continue }
-            // уже оформлено как [текст](адрес) — не трогаем
+            // уже оформлено как [текст](адрес) — разберёт сам Markdown
             if r.lowerBound > s.startIndex, s[s.index(before: r.lowerBound)] == "(" { continue }
-            let escaped = s[r].replacingOccurrences(of: "_", with: "\\_").replacingOccurrences(of: "*", with: "\\*")
-            s.replaceSubrange(r, with: escaped)
+            urls.append(String(s[r]))
+            s.replaceSubrange(r, with: token(urls.count - 1))
         }
-        return s
+        return (s, urls)
+    }
+
+    private static func restoreURLs(_ a: inout AttributedString, _ urls: [String]) {
+        for (i, raw) in urls.enumerated() {
+            guard let r = a.range(of: token(i)) else { continue }
+            var piece = AttributedString(raw)
+            if let url = URL(string: raw.contains("://") ? raw : "https://" + raw) {
+                piece.link = url
+                piece.underlineStyle = .single
+            }
+            a.replaceSubrange(r, with: piece)
+        }
     }
 
     /// Голые адреса в тексте — тоже ссылки

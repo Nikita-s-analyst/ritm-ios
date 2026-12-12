@@ -367,7 +367,7 @@ final class ImportTests: XCTestCase {
 
     func testBadModeAndSchema() {
         guard case .failure = TaskImporter.plan(json(#"{"schema":1,"mode":"upsert","tasks":[{"title":"А","status":"backlog"}]}"#), existing: []) else { return XCTFail() }
-        guard case .failure = TaskImporter.plan(json(#"{"schema":3,"tasks":[{"title":"А","status":"backlog"}]}"#), existing: []) else { return XCTFail() }
+        guard case .failure = TaskImporter.plan(json(#"{"schema":99,"tasks":[{"title":"А","status":"backlog"}]}"#), existing: []) else { return XCTFail() }
         guard case .failure = TaskImporter.plan(json("не json"), existing: []) else { return XCTFail() }
     }
 
