@@ -319,10 +319,9 @@ struct TaskFormView: View {
                     .focused($notesFocused)
                     .accessibilityIdentifier("notesField")
             } else {
+                // без тапа по тексту: иначе тап по ссылке открывал бы правку, а не ссылку
                 NotesText(text: notes)
                     .frame(maxWidth: .infinity, alignment: .leading)
-                    .contentShape(Rectangle())
-                    .onTapGesture { editingNotes = true; notesFocused = true }
             }
             let links = Links.find(in: notes)
             if !links.isEmpty {
