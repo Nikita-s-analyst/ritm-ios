@@ -18,6 +18,41 @@ struct StageSnapshot: Codable, Equatable, Identifiable, Sendable {
     var isClosed: Bool { closedAt != nil }
 }
 
+/// Палитра целей. Синий не входит — им рисуются задачи без цели, оранжевый — акцент приложения.
+enum GoalColor: String, CaseIterable, Codable, Sendable {
+    case violet, teal, pink, yellow, green, indigo
+
+    var hex: UInt32 {
+        switch self {
+        case .violet: 0xA78BFA
+        case .teal: 0x2DD4BF
+        case .pink: 0xF472B6
+        case .yellow: 0xFACC15
+        case .green: 0x4ADE80
+        case .indigo: 0x818CF8
+        }
+    }
+
+    var title: String {
+        switch self {
+        case .violet: "Фиолетовый"
+        case .teal: "Бирюзовый"
+        case .pink: "Розовый"
+        case .yellow: "Жёлтый"
+        case .green: "Зелёный"
+        case .indigo: "Индиго"
+        }
+    }
+
+    /// Стабильный цвет по id: одинаковый при каждом запуске (hashValue в Swift меняется между запусками — не годится)
+    static func auto(for id: UUID) -> GoalColor {
+        let u = id.uuid
+        let sum = [u.0, u.1, u.2, u.3, u.4, u.5, u.6, u.7, u.8, u.9, u.10, u.11, u.12, u.13, u.14, u.15]
+            .reduce(0) { $0 &+ Int($1) }
+        return allCases[sum % allCases.count]
+    }
+}
+
 /// Цель: упорядоченный список этапов от старта к концу
 struct GoalSnapshot: Equatable, Identifiable, Sendable {
     var id: UUID
@@ -26,16 +61,22 @@ struct GoalSnapshot: Equatable, Identifiable, Sendable {
     var stages: [StageSnapshot]
     var createdAt: Date
     var completedAt: Date?
+    /// Цвет, выбранный руками; nil — цвет по умолчанию, стабильный для цели
+    var color: GoalColor?
 
     init(id: UUID = UUID(), title: String, notes: String = "", stages: [StageSnapshot],
-         createdAt: Date = .now, completedAt: Date? = nil) {
+         createdAt: Date = .now, completedAt: Date? = nil, color: GoalColor? = nil) {
         self.id = id
         self.title = title
         self.notes = notes
         self.stages = stages
         self.createdAt = createdAt
         self.completedAt = completedAt
+        self.color = color
     }
+
+    /// Цвет для интерфейса: выбранный или стабильный по id
+    var displayColor: GoalColor { color ?? GoalColor.auto(for: id) }
 
     var closedCount: Int { stages.filter(\.isClosed).count }
 

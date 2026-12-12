@@ -539,11 +539,11 @@ final class StrictContractTests: XCTestCase {
     func testUnknownFieldsEverywhere() {
         let m = fail(#"""
         {"schema":2,"priority":1,
-         "goals":[{"title":"Ц","color":"red","stages":[{"title":"1","deadline":"x"}]}],
+         "goals":[{"title":"Ц","emoji":"x","stages":[{"title":"1","deadline":"x"}]}],
          "tasks":[{"title":"А","status":"backlog","soft":{"kind":"week","start":"2026-12-14","end":"x"}}]}
         """#)
         XCTAssertTrue(m.contains("Файл: неизвестное поле «priority»"))
-        XCTAssertTrue(m.contains { $0.hasPrefix("Цель 1 «Ц»: неизвестное поле «color»") })
+        XCTAssertTrue(m.contains { $0.hasPrefix("Цель 1 «Ц»: неизвестное поле «emoji»") })
         XCTAssertTrue(m.contains { $0.hasPrefix("Цель 1 «Ц», этап 1: неизвестное поле «deadline»") })
         XCTAssertTrue(m.contains { $0.hasPrefix("Задача 1 «А», soft: неизвестное поле «end»") })
     }
@@ -567,5 +567,56 @@ final class StrictContractTests: XCTestCase {
         let data = try XCTUnwrap(TaskImporter.extractJSON(text))
         XCTAssertEqual(try TaskImporter.plan(data, existing: []).get().newCount, 1)
         XCTAssertNil(TaskImporter.extractJSON("тут нет json"))
+    }
+}
+
+final class Schema3ContractTests: XCTestCase {
+    func testImportResultChecklistColor() throws {
+        let json = #"""
+        {"schema":3,"goals":[{"title":"Цель","color":"teal","stages":[{"title":"1"}]}],
+         "tasks":[{"title":"А","status":"done","completedAt":"2026-12-10T12:00:00+03:00","result":"  Готово  ",
+                   "checklist":[{"text":"раз"},{"text":"два","done":true}],"goal":"Цель"}]}
+        """#
+        let plan = try TaskImporter.plan(Data(json.utf8), existing: [], now: T.at(13)).get()
+        XCTAssertEqual(plan.goals.first?.color, .teal)
+        let t = try XCTUnwrap(plan.upserts.first)
+        XCTAssertEqual(t.result, "Готово")
+        XCTAssertEqual(t.checklist.map(\.text), ["раз", "два"])
+        XCTAssertEqual(t.checklist.map(\.done), [false, true])
+    }
+
+    func testBadColorAndEmptyCheckItem() {
+        let json = #"{"schema":3,"goals":[{"title":"Ц","color":"red","stages":[{"title":"1"}]}],"tasks":[{"title":"А","status":"backlog","checklist":[{"text":" "}]}]}"#
+        guard case .failure(let f) = TaskImporter.plan(Data(json.utf8), existing: []) else { return XCTFail("должно упасть") }
+        XCTAssertTrue(f.messages.contains { $0.contains("color «red»") })
+        XCTAssertTrue(f.messages.contains { $0.contains("пункта чек-листа 1 нет text") })
+    }
+
+    func testMergeKeepsFieldsWhenOmitted() throws {
+        let old = TaskSnapshot(title: "А", status: .backlog, result: "итог", checklist: [CheckItem(text: "п")])
+        let json = #"{"schema":3,"tasks":[{"id":"\#(old.id.uuidString)","title":"А2","status":"backlog"}]}"#
+        let t = try XCTUnwrap(TaskImporter.plan(Data(json.utf8), existing: [old]).get().upserts.first)
+        XCTAssertEqual(t.title, "А2")
+        XCTAssertEqual(t.result, "итог")
+        XCTAssertEqual(t.checklist.map(\.text), ["п"])
+    }
+
+    func testExportRoundTripV3() throws {
+        let g = GoalSnapshot(title: "Ц", stages: [StageSnapshot(title: "1")], color: .pink)
+        let t = TaskSnapshot(title: "А", status: .backlog, goalID: g.id, result: "ok",
+                             checklist: [CheckItem(text: "x", done: true)])
+        let data = try TaskExporter.export([t], goals: [g])
+        let text = String(decoding: data, as: UTF8.self)
+        XCTAssertTrue(text.contains("\"schema\" : 3"))
+        let plan = try TaskImporter.plan(data, existing: [], existingGoals: []).get()
+        XCTAssertEqual(plan.goals.first?.color, .pink)
+        XCTAssertEqual(plan.upserts.first?.result, "ok")
+        XCTAssertEqual(plan.upserts.first?.checklist.first?.done, true)
+    }
+
+    func testAutoColorIsStable() {
+        let id = UUID(uuidString: "6F1C2B9E-4A7D-4E21-9B3A-2C5D8E7F1A04")!
+        XCTAssertEqual(GoalColor.auto(for: id), GoalColor.auto(for: id))
+        XCTAssertFalse(GoalColor.allCases.contains { $0.hex == 0x5B9BFF }, "синий — для задач без цели")
     }
 }

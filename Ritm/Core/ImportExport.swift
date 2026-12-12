@@ -14,6 +14,8 @@ struct GoalDTO: Codable, Equatable {
     var notes: String?
     var stages: [StageDTO]?
     var createdAt: String?
+    /// Цвет из палитры: violet, teal, pink, yellow, green, indigo (schema 3)
+    var color: String?
 }
 
 struct StageDTO: Codable, Equatable {
@@ -40,6 +42,15 @@ struct TaskDTO: Codable, Equatable {
     var goal: String?
     /// Номер этапа в цели, с 1
     var stage: Int?
+    /// Итог задачи (schema 3)
+    var result: String?
+    /// Чек-лист (schema 3)
+    var checklist: [CheckDTO]?
+}
+
+struct CheckDTO: Codable, Equatable {
+    var text: String?
+    var done: Bool?
 }
 
 struct SoftDTO: Codable, Equatable {
@@ -68,8 +79,8 @@ struct ImportFailure: Error, Equatable, LocalizedError {
 }
 
 enum TaskImporter {
-    static let currentSchema = 2
-    static let supportedSchemas: Set<Int> = [1, 2]
+    static let currentSchema = 3
+    static let supportedSchemas: Set<Int> = [1, 2, 3]
 
     static func plan(_ data: Data, existing: [TaskSnapshot], existingGoals: [GoalSnapshot] = [], now: Date = .now,
                      _ cal: Calendar = RitmCalendar.calendar) -> Result<ImportPlan, ImportFailure> {
@@ -81,7 +92,7 @@ enum TaskImporter {
         }
         var errors: [String] = unknownFieldErrors(data)
         if !supportedSchemas.contains(file.schema) {
-            errors.append("Версия схемы \(file.schema) не поддерживается, нужна 1 или 2")
+            errors.append("Версия схемы \(file.schema) не поддерживается, нужна 1, 2 или 3")
         }
         let mode: ImportMode
         if let m = file.mode {
@@ -140,9 +151,15 @@ enum TaskImporter {
             if let raw = dto.createdAt {
                 if let d = parseDateTime(raw) { created = d } else { e.append("\(label): createdAt «\(raw)» — нужен ISO 8601 с часовым поясом") }
             }
+            var color = old?.color
+            if let raw = dto.color {
+                if let c = GoalColor(rawValue: raw) { color = c }
+                else { e.append("\(label): color «\(raw)» — нужен один из: " + GoalColor.allCases.map(\.rawValue).joined(separator: ", ")) }
+            }
             if !e.isEmpty { errors += e; continue }
             let g = GoalRules.normalized(GoalSnapshot(id: id, title: title, notes: dto.notes ?? old?.notes ?? "", stages: stages,
-                                                      createdAt: created ?? old?.createdAt ?? orderStamp(now, i), completedAt: nil), now: now)
+                                                      createdAt: created ?? old?.createdAt ?? orderStamp(now, i), completedAt: nil,
+                                                      color: color), now: now)
             goalsOut.append(g)
         }
         // цели, на которые могут ссылаться задачи: из файла и (в merge) существующие
@@ -245,6 +262,16 @@ enum TaskImporter {
                 e.append("\(label): stage указан без goal")
             }
 
+            var checklist = old?.checklist ?? []
+            if let items = dto.checklist {
+                checklist = []
+                for (k, c) in items.enumerated() {
+                    let text = (c.text ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+                    if text.isEmpty { e.append("\(label): у пункта чек-листа \(k + 1) нет text") }
+                    else { checklist.append(CheckItem(text: text, done: c.done ?? false)) }
+                }
+            }
+
             if !e.isEmpty { errors += e; continue }
 
             var t = TaskSnapshot(id: id, title: title, notes: dto.notes ?? old?.notes ?? "", status: status,
@@ -256,7 +283,9 @@ enum TaskImporter {
                                  createdAt: created ?? old?.createdAt ?? orderStamp(now, i),
                                  updatedAt: now,
                                  goalID: dto.goal == nil ? old?.goalID : goalID,
-                                 stageID: dto.goal == nil ? old?.stageID : stageID)
+                                 stageID: dto.goal == nil ? old?.stageID : stageID,
+                                 result: (dto.result ?? old?.result ?? "").trimmingCharacters(in: .whitespacesAndNewlines),
+                                 checklist: checklist)
             if dto.notes == nil, let old { t.notes = old.notes }
             if old != nil { updatedCount += 1 } else { newCount += 1 }
             result.append(t)
@@ -280,11 +309,12 @@ enum TaskImporter {
     // MARK: строгий контракт — неизвестные поля не игнорируем молча
 
     static let topKeys: Set<String> = ["schema", "mode", "goals", "tasks"]
-    static let goalKeys: Set<String> = ["id", "title", "notes", "stages", "createdAt"]
+    static let goalKeys: Set<String> = ["id", "title", "notes", "stages", "createdAt", "color"]
     static let stageKeys: Set<String> = ["id", "title", "condition", "closed", "closedAt"]
     static let taskKeys: Set<String> = ["id", "title", "notes", "status", "startAt", "dueAt", "soft",
-                                        "takenAt", "completedAt", "createdAt", "goal", "stage"]
+                                        "takenAt", "completedAt", "createdAt", "goal", "stage", "result", "checklist"]
     static let softKeys: Set<String> = ["kind", "start"]
+    static let checkKeys: Set<String> = ["text", "done"]
 
     /// Ошибки вида «Задача 2 «Почта»: неизвестное поле «notse» — может, notes?»
     static func unknownFieldErrors(_ data: Data) -> [String] {
@@ -314,6 +344,9 @@ enum TaskImporter {
             let label = named("Задача \(i + 1)", t)
             check(t, taskKeys, label)
             if let soft = t["soft"] as? [String: Any] { check(soft, softKeys, "\(label), soft") }
+            for (k, c) in ((t["checklist"] as? [Any]) ?? []).enumerated() {
+                if let c = c as? [String: Any] { check(c, checkKeys, "\(label), чек-лист \(k + 1)") }
+            }
         }
         return out
     }
@@ -410,14 +443,16 @@ enum TaskExporter {
                            status: t.status.rawValue, startAt: s(t.startAt), dueAt: s(t.dueAt),
                            soft: t.soft.map { SoftDTO(kind: $0.kind.rawValue, start: day($0.start)) },
                            takenAt: s(t.takenAt), completedAt: s(t.completedAt), createdAt: s(t.createdAt),
-                           goal: g?.id.uuidString, stage: g.flatMap { g in t.stageID.flatMap { g.number(of: $0) } })
+                           goal: g?.id.uuidString, stage: g.flatMap { g in t.stageID.flatMap { g.number(of: $0) } },
+                           result: t.result.isEmpty ? nil : t.result,
+                           checklist: t.checklist.isEmpty ? nil : t.checklist.map { CheckDTO(text: $0.text, done: $0.done ? true : nil) })
         }
         let goalDTOs = goals.sorted { $0.createdAt < $1.createdAt }.map { g in
             GoalDTO(id: g.id.uuidString, title: g.title, notes: g.notes.isEmpty ? nil : g.notes,
                     stages: g.stages.map { StageDTO(id: $0.id.uuidString, title: $0.title,
                                                     condition: $0.condition.isEmpty ? nil : $0.condition,
                                                     closed: $0.isClosed ? true : nil, closedAt: s($0.closedAt)) },
-                    createdAt: s(g.createdAt))
+                    createdAt: s(g.createdAt), color: g.color?.rawValue)
         }
         let enc = JSONEncoder()
         enc.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
@@ -435,16 +470,19 @@ enum ImportInstruction {
         return """
         Сделай JSON для импорта в мой таск-трекер «Ритм».
         Сейчас: \(f.string(from: now)).
-        Формат: {"schema":2,"mode":"merge","goals":[...],"tasks":[...]}.
+        Формат: {"schema":3,"mode":"merge","goals":[...],"tasks":[...]}.
         Поля задачи:
         - title — название (обязательно)
-        - notes — описание (необязательно)
+        - notes — описание (необязательно; можно Markdown: **жирный**, *курсив*, списки «- », ссылки)
         - status — backlog | todo | doing | done
         - startAt и dueAt — ISO 8601 с часовым поясом (+03:00), обязательны для todo и doing, dueAt позже startAt
         - soft — {"kind":"week"|"month","start":"ГГГГ-ММ-ДД"} — только для backlog: примерный период без точного времени; start — понедельник недели или 1-е число месяца
         - goal — название или id цели (из goals этого файла или уже существующей), stage — номер этапа с 1; без цели — не указывай
+        - checklist — пункты внутри задачи: [{"text":"…"}], отмеченный — "done": true (необязательно)
+        - result — итог выполненной задачи (необязательно, обычно не нужен)
         Цели (goals, если просят):
         - title, notes, stages — этапы по порядку от старта к концу: {"title":"…","condition":"условие закрытия этапа"}
+        - color — violet | teal | pink | yellow | green | indigo (необязательно, без него цвет подберётся сам)
         - закрытые этапы — "closed": true, только подряд с первого
         Правила: только перечисленные поля — лишние или с опечаткой импорт не примет. id не придумывай. Нет времени — ставь backlog; есть примерный период («на следующей неделе», «в январе») — добавь soft. doing — не больше одной задачи.
         Верни только JSON, без пояснений.

@@ -73,6 +73,26 @@ final class TaskStore: ObservableObject {
         try change(id) { try TaskRules.complete($0, now: self.now()) }
     }
 
+    /// Итог задачи — пишется после «Готово», можно поправить позже
+    func setResult(_ id: UUID, _ text: String) throws {
+        try change(id) {
+            var t = $0
+            t.result = text.trimmingCharacters(in: .whitespacesAndNewlines)
+            t.updatedAt = self.now()
+            return t
+        }
+    }
+
+    /// Отметить или снять пункт чек-листа
+    func toggleCheck(_ id: UUID, item checkID: UUID) throws {
+        try change(id) {
+            var t = $0
+            if let i = t.checklist.firstIndex(where: { $0.id == checkID }) { t.checklist[i].done.toggle() }
+            t.updatedAt = self.now()
+            return t
+        }
+    }
+
     func returnToTodo(_ id: UUID, newStart: Date) throws {
         try change(id) { try TaskRules.returnToTodo($0, newStart: newStart, now: self.now()) }
     }

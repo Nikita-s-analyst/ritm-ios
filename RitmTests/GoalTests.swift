@@ -161,6 +161,62 @@ final class MigrationTests: XCTestCase {
     }
 
     @MainActor
+    func testV2StoreOpensInV3() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let url = dir.appendingPathComponent("ritm.store")
+        let goal = GoalSnapshot(title: "Цель V2", stages: [StageSnapshot(title: "1", closedAt: T.at(8)), StageSnapshot(title: "2")],
+                                createdAt: T.at(7))
+        let task = TaskSnapshot(title: "Задача V2", notes: "заметка", status: .done, startAt: T.at(9), dueAt: T.at(10),
+                                completedAt: T.at(10), createdAt: T.at(8), goalID: goal.id, stageID: goal.stages[1].id)
+        do {
+            let schema = Schema(versionedSchema: SchemaV2.self)
+            let container = try ModelContainer(for: schema, configurations: [ModelConfiguration(schema: schema, url: url)])
+            let ctx = ModelContext(container)
+            ctx.insert(SchemaV2.GoalItem(goal))
+            ctx.insert(SchemaV2.TaskItem(task))
+            try ctx.save()
+        }
+        let container = try Persistence.makeContainer(inMemory: false, url: url)
+        let items = try container.mainContext.fetch(FetchDescriptor<TaskItem>())
+        XCTAssertEqual(items.count, 1)
+        let t = items[0].snapshot
+        XCTAssertEqual(t.id, task.id)
+        XCTAssertEqual(t.title, "Задача V2")
+        XCTAssertEqual(t.notes, "заметка")
+        XCTAssertEqual(t.status, .done)
+        XCTAssertEqual(t.completedAt, T.at(10))
+        XCTAssertEqual(t.goalID, goal.id)
+        XCTAssertEqual(t.stageID, goal.stages[1].id)
+        XCTAssertEqual(t.result, "", "новое поле — пустое")
+        XCTAssertEqual(t.checklist, [])
+        let goals = try container.mainContext.fetch(FetchDescriptor<GoalItem>())
+        XCTAssertEqual(goals.count, 1)
+        let g = goals[0].snapshot
+        XCTAssertEqual(g.title, "Цель V2")
+        XCTAssertEqual(g.stages.map(\.title), ["1", "2"])
+        XCTAssertEqual(g.closedCount, 1)
+        XCTAssertNil(g.color, "цвет не выбран — будет автоматический")
+        XCTAssertEqual(g.displayColor, GoalColor.auto(for: goal.id))
+    }
+
+    @MainActor
+    func testV3FieldsRoundTrip() throws {
+        let container = try Persistence.makeContainer(inMemory: true)
+        let store = TaskStore(context: container.mainContext)
+        let g = try store.createGoal(GoalSnapshot(title: "Цель", stages: [StageSnapshot(title: "1")], color: .teal))
+        XCTAssertEqual(store.goal(g.id)?.color, .teal)
+        let t = try store.create(TaskSnapshot(title: "А", status: .backlog,
+                                              checklist: [CheckItem(text: "раз"), CheckItem(text: "два", done: true)]))
+        XCTAssertEqual(store.snapshot(t.id)?.checklist.map(\.text), ["раз", "два"])
+        XCTAssertEqual(store.snapshot(t.id)?.checkedCount, 1)
+        try store.toggleCheck(t.id, item: store.snapshot(t.id)!.checklist[0].id)
+        XCTAssertEqual(store.snapshot(t.id)?.checkedCount, 2)
+        try store.setResult(t.id, "Сделал")
+        XCTAssertEqual(store.snapshot(t.id)?.result, "Сделал")
+    }
+
+    @MainActor
     func testStoreGoalLifecycle() throws {
         let container = try Persistence.makeContainer(inMemory: true)
         let store = TaskStore(context: container.mainContext)

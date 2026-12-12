@@ -69,6 +69,19 @@ struct SoftPeriod: Equatable, Hashable, Sendable {
     func isPast(now: Date = .now, _ cal: Calendar = RitmCalendar.calendar) -> Bool { end(cal) <= now }
 }
 
+/// Пункт чек-листа задачи
+struct CheckItem: Codable, Equatable, Identifiable, Sendable {
+    var id: UUID
+    var text: String
+    var done: Bool
+
+    init(id: UUID = UUID(), text: String, done: Bool = false) {
+        self.id = id
+        self.text = text
+        self.done = done
+    }
+}
+
 /// Снимок задачи — значение, с которым работают правила, планировщик пинков и импорт.
 struct TaskSnapshot: Equatable, Identifiable, Sendable {
     var id: UUID
@@ -85,11 +98,15 @@ struct TaskSnapshot: Equatable, Identifiable, Sendable {
     /// Цель и этап, к которым привязана задача (nil — обычная задача)
     var goalID: UUID?
     var stageID: UUID?
+    /// Итог — что получилось, пишется после «Готово» (необязательно)
+    var result: String
+    /// Чек-лист — пункты внутри задачи
+    var checklist: [CheckItem]
 
     init(id: UUID = UUID(), title: String, notes: String = "", status: TaskStatus,
          startAt: Date? = nil, dueAt: Date? = nil, soft: SoftPeriod? = nil,
          takenAt: Date? = nil, completedAt: Date? = nil, createdAt: Date = .now, updatedAt: Date? = nil,
-         goalID: UUID? = nil, stageID: UUID? = nil) {
+         goalID: UUID? = nil, stageID: UUID? = nil, result: String = "", checklist: [CheckItem] = []) {
         self.id = id
         self.title = title
         self.notes = notes
@@ -103,7 +120,12 @@ struct TaskSnapshot: Equatable, Identifiable, Sendable {
         self.updatedAt = updatedAt ?? createdAt
         self.goalID = goalID
         self.stageID = stageID
+        self.result = result
+        self.checklist = checklist
     }
+
+    /// Сколько пунктов чек-листа отмечено
+    var checkedCount: Int { checklist.filter(\.done).count }
 
     /// Готово больше суток назад — скрыта из интерфейса, но лежит в базе и попадает в экспорт
     func isArchived(now: Date = .now) -> Bool {
