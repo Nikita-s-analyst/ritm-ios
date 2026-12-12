@@ -34,7 +34,12 @@ final class AppEnv {
         let notifications = NotificationManager.shared
         notifications.enabled = !LaunchArgs.isUITest
         notifications.store = store
-        store.onChange = { notifications.reschedule($0) }
+        let live = LiveActivityManager.shared
+        live.enabled = !LaunchArgs.isUITest
+        store.onChange = { [weak store] tasks in
+            notifications.reschedule(tasks)
+            live.sync(tasks, goals: store?.goals() ?? [])
+        }
         if LaunchArgs.demo { DemoData.seed(store) }
     }
 }
@@ -69,8 +74,10 @@ enum DemoData {
         }
         let tasks: [TaskSnapshot] = [
             TaskSnapshot(title: "Разобрать почту за неделю", status: .doing,
-                         startAt: m(-60), dueAt: m(-23), takenAt: m(-50), createdAt: m(-300)),
-            TaskSnapshot(title: "Дописать спецификацию по Kafka-потоку", notes: "Топик реализаций, поля из постановки. Постановка: https://github.com/Nikita-s-analyst/ritm-ios",
+                         startAt: m(-60), dueAt: m(-23), takenAt: m(-50), createdAt: m(-300),
+                         checklist: [CheckItem(text: "Входящие от заказчика", done: true), CheckItem(text: "Рассылки — отписаться"),
+                                     CheckItem(text: "Ответить по счёту")]),
+            TaskSnapshot(title: "Дописать спецификацию по Kafka-потоку", notes: "Топик реализаций, поля из постановки.\n- **ключ** — id реализации\n- схема в *Avro*\nПостановка: https://github.com/Nikita-s-analyst/ritm-ios",
                          status: .todo, startAt: m(-3), dueAt: m(147), createdAt: m(-290)),
             TaskSnapshot(title: "Созвон с 1С-аналитиком", status: .todo, startAt: m(180), dueAt: m(210), createdAt: m(-280)),
             TaskSnapshot(title: "Оплатить интернет", status: .todo, startAt: day(1, 10, 0), dueAt: day(1, 10, 15), createdAt: m(-270)),
@@ -82,7 +89,7 @@ enum DemoData {
             TaskSnapshot(title: "Выбрать курс английского", status: .backlog, soft: .month(containing: now), createdAt: m(-220)),
             TaskSnapshot(title: "Разобраться со SwiftData", status: .backlog, createdAt: m(-210)),
             TaskSnapshot(title: "Сделать бэкап фитнес-трекера", status: .done, startAt: m(-240), dueAt: m(-200),
-                         takenAt: m(-235), completedAt: m(-180), createdAt: m(-400)),
+                         takenAt: m(-235), completedAt: m(-180), createdAt: m(-400), result: "Бэкап в iCloud Drive, 42 МБ"),
             TaskSnapshot(title: "Переподписать приложения", status: .done, startAt: m(-1900), dueAt: m(-1880),
                          takenAt: m(-1895), completedAt: m(-1870), createdAt: m(-2000))
         ]
@@ -92,18 +99,18 @@ enum DemoData {
             StageSnapshot(title: "Виджет", condition: "На экране блокировки видно текущую задачу"),
             StageSnapshot(title: "Цели и этапы", condition: "Цели заводятся из JSON, задачи привязаны к этапам"),
             StageSnapshot(title: "Месяц без срывов", condition: "30 дней подряд закрываю задачи дня до 23:00")
-        ], createdAt: m(-6000))
+        ], createdAt: m(-6000), color: .violet)
         let english = GoalSnapshot(title: "Английский до B2", stages: [
             StageSnapshot(title: "Грамматика B1", condition: "Прошёл учебник до конца", closedAt: m(-3000)),
             StageSnapshot(title: "Разговорная практика", condition: "10 созвонов с носителем"),
             StageSnapshot(title: "Пробный тест", condition: "Пробный тест B2 на 70%+"),
             StageSnapshot(title: "Экзамен", condition: "Сертификат на руках")
-        ], createdAt: m(-5000))
+        ], createdAt: m(-5000), color: .teal)
         let license = GoalSnapshot(title: "Сдать на права", stages: [
             StageSnapshot(title: "Теория", condition: "Сдал внутренний экзамен", closedAt: m(-90000)),
             StageSnapshot(title: "Вождение", condition: "Инструктор допустил", closedAt: m(-70000)),
             StageSnapshot(title: "Экзамен в ГИБДД", condition: "Права на руках", closedAt: m(-55000))
-        ], createdAt: m(-150000), completedAt: m(-55000))
+        ], createdAt: m(-150000), completedAt: m(-55000), color: .yellow)
         for g in [ritm, english, license] { _ = try? store.createGoal(g, isDemo: true) }
         let goalTasks: [TaskSnapshot] = [
             TaskSnapshot(title: "Собрать тестовый виджет", status: .todo, startAt: day(1, 12, 0), dueAt: day(1, 13, 0),

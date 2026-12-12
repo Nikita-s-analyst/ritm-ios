@@ -96,6 +96,9 @@ struct NowView: View {
     @State private var editing: TaskSnapshot?
     @State private var conflict: TakeConflict?
     @State private var error: String?
+    /// Только что закрытая задача — предлагаем записать итог
+    @State private var justDone: UUID?
+    @State private var resultText = ""
 
     var body: some View {
         NavigationStack {
@@ -125,12 +128,29 @@ struct NowView: View {
                 SigningBanner(now: now)
                 Text(dateLine(now)).font(.footnote.weight(.semibold)).foregroundStyle(Theme.secondaryText)
 
+                let progress = DayProgress.make(all, now: now)
+                if progress.total > 0 {
+                    DayProgressRow(progress: progress)
+                }
+
+                if let id = justDone, let done = all.first(where: { $0.id == id && $0.status == .done }) {
+                    ResultPrompt(title: done.title, text: $resultText,
+                                 onSave: { run { try store.setResult(id, resultText) }; closeResult() },
+                                 onSkip: closeResult)
+                }
+
                 if let current {
                     CurrentCard(task: current, now: now,
                                 goalLabel: GoalRules.label(goalID: current.goalID, stageID: current.stageID, goals: goals),
-                                onDone: { run { try store.complete(current.id) } },
+                                goalColor: Theme.goal(current.goalID, in: goals)?.displayColor.color,
+                                onDone: {
+                                    run { try store.complete(current.id) }
+                                    resultText = ""
+                                    withAnimation(.snappy) { justDone = current.id }
+                                },
                                 onSnooze: { d in run { try store.snooze(current.id, by: d) } },
-                                onOpen: { editing = current })
+                                onOpen: { editing = current },
+                                onToggle: { item in run { try store.toggleCheck(current.id, item: item) } })
                 } else {
                     VStack(alignment: .leading, spacing: 6) {
                         Text("Сейчас ничего не в работе").font(.headline)
@@ -151,6 +171,7 @@ struct NowView: View {
                 ForEach(next) { t in
                     TodoRow(task: t, now: now,
                             goalLabel: GoalRules.label(goalID: t.goalID, stageID: t.stageID, goals: goals),
+                            color: Theme.taskColor(t, goals: goals),
                             onTake: { take(t.id) },
                             onOpen: { editing = t })
                 }
@@ -159,6 +180,11 @@ struct NowView: View {
             .padding(.horizontal, 16)
             .padding(.bottom, 24)
         }
+    }
+
+    private func closeResult() {
+        withAnimation(.snappy) { justDone = nil }
+        resultText = ""
     }
 
     private func dateLine(_ now: Date) -> String {
@@ -206,14 +232,23 @@ struct CurrentCard: View {
     let task: TaskSnapshot
     let now: Date
     var goalLabel: String? = nil
+    var goalColor: Color? = nil
     let onDone: () -> Void
     let onSnooze: (TimeInterval) -> Void
     let onOpen: () -> Void
+    var onToggle: (UUID) -> Void = { _ in }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack {
                 Text("В РАБОТЕ").font(.caption.weight(.bold)).tracking(0.6).foregroundStyle(Theme.accent)
+                if let goalLabel {
+                    Text(goalLabel).font(.caption.weight(.semibold)).foregroundStyle(goalColor ?? Color(white: 0.8))
+                        .lineLimit(1)
+                        .padding(.horizontal, 8).padding(.vertical, 3)
+                        .background((goalColor ?? .white).opacity(0.16), in: Capsule())
+                        .accessibilityIdentifier("goalChip")
+                }
                 Spacer()
                 if task.isOverdue(now: now), let due = task.dueAt {
                     Chip(text: "Просрочено \(Minutes.text(from: due, to: now))", color: Theme.alarm)
@@ -233,11 +268,15 @@ struct CurrentCard: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .background(Color.black.opacity(0.2), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
             }
-            if let goalLabel {
-                Text(goalLabel).font(.caption.weight(.semibold)).foregroundStyle(Color(white: 0.8))
-                    .padding(.horizontal, 10).padding(.vertical, 4)
-                    .background(Color.white.opacity(0.08), in: Capsule())
-                    .accessibilityIdentifier("goalChip")
+            if !task.checklist.isEmpty {
+                VStack(alignment: .leading, spacing: 8) {
+                    Text("ЧЕК-ЛИСТ · \(task.checkedCount) из \(task.checklist.count)")
+                        .font(.caption2.weight(.bold)).tracking(0.5).foregroundStyle(Theme.secondaryText)
+                    ChecklistView(items: task.checklist, onToggle: onToggle)
+                }
+                .padding(12)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(Color.black.opacity(0.2), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
             }
             HStack(spacing: 10) {
                 Button(action: onDone) {
@@ -266,7 +305,10 @@ struct CurrentCard: View {
     private var timeLine: String {
         var parts: [String] = []
         if let taken = task.takenAt { parts.append("Взял в " + RitmCalendar.hm(taken)) }
-        if let due = task.dueAt { parts.append("закончить к " + RitmCalendar.relative(due, now: now)) }
+        if let due = task.dueAt {
+            parts.append("до " + RitmCalendar.relative(due, now: now))
+            if due > now { parts.append("осталось " + Minutes.text(from: now, to: due)) }
+        }
         return parts.joined(separator: " · ")
     }
 }
@@ -276,6 +318,7 @@ struct TodoRow: View {
     let task: TaskSnapshot
     let now: Date
     var goalLabel: String? = nil
+    var color: Color = Theme.todo
     let onTake: () -> Void
     let onOpen: () -> Void
 
@@ -285,7 +328,8 @@ struct TodoRow: View {
         VStack(alignment: .leading, spacing: 10) {
         HStack(spacing: 12) {
             Button(action: onOpen) {
-                HStack(spacing: 14) {
+                HStack(spacing: 12) {
+                    Capsule().fill(color).frame(width: 4, height: 34)
                     VStack(alignment: .leading, spacing: 2) {
                         Text(startText).font(.headline).foregroundStyle(burning ? Theme.accent : .primary)
                         if let due = task.dueAt {
@@ -297,9 +341,14 @@ struct TodoRow: View {
                         Text(task.title).font(.body.weight(.semibold)).multilineTextAlignment(.leading)
                             .foregroundStyle(.primary)
                         if let goalLabel {
-                            Text(goalLabel).font(.caption).foregroundStyle(Theme.secondaryText)
+                            Text(goalLabel).font(.caption.weight(.semibold)).foregroundStyle(color)
                                 .lineLimit(2).fixedSize(horizontal: false, vertical: true)
                                 .accessibilityIdentifier("goalChip")
+                        }
+                        if !task.checklist.isEmpty {
+                            Label("\(task.checkedCount)/\(task.checklist.count)", systemImage: "checklist")
+                                .font(.caption.weight(.semibold)).foregroundStyle(Theme.secondaryText)
+                                .accessibilityIdentifier("checklistCount")
                         }
                         if burning, let s = task.startAt {
                             Chip(text: "Пора · \(Minutes.text(from: s, to: now))", color: Theme.accent)
@@ -328,13 +377,13 @@ struct TodoRow: View {
                 }
                 .font(.caption.weight(.semibold))
                 .foregroundStyle(Theme.secondaryText)
-                .padding(.leading, 78)
+                .padding(.leading, 92)
             }
             .buttonStyle(.plain)
             .accessibilityIdentifier("toggleNotes")
             if expanded {
                 NotesText(text: task.notes)
-                    .padding(.leading, 78)
+                    .padding(.leading, 92)
                     .transition(.opacity)
             }
         }
@@ -369,5 +418,61 @@ struct SigningBanner: View {
             }
             .card(tint: Theme.alarm)
         }
+    }
+}
+
+/// «2 из 5 на сегодня · ещё 4 ч 15 мин запланировано»
+struct DayProgressRow: View {
+    let progress: DayProgress
+    var body: some View {
+        HStack(spacing: 14) {
+            ProgressRing(progress: progress.fraction)
+            VStack(alignment: .leading, spacing: 2) {
+                Text("\(progress.done) из \(progress.total) на сегодня").font(.headline)
+                Text(progress.remaining > 0 ? "ещё \(DayLoad.text(progress.remaining)) запланировано" : "на сегодня всё")
+                    .font(.subheadline).foregroundStyle(Theme.secondaryText)
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(.vertical, 4)
+        .accessibilityElement(children: .combine)
+        .accessibilityIdentifier("dayProgress")
+    }
+}
+
+/// После «Готово»: записать итог или пропустить
+struct ResultPrompt: View {
+    let title: String
+    @Binding var text: String
+    let onSave: () -> Void
+    let onSkip: () -> Void
+    @FocusState private var focused: Bool
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 8) {
+                Image(systemName: "checkmark.circle.fill").foregroundStyle(Theme.done)
+                Text("Готово: \(title)").font(.subheadline.weight(.semibold)).lineLimit(2)
+            }
+            TextField("Итог — что получилось (можно пропустить)", text: $text, axis: .vertical)
+                .lineLimit(1...5)
+                .focused($focused)
+                .padding(10)
+                .background(Color.black.opacity(0.25), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                .accessibilityIdentifier("resultField")
+            HStack(spacing: 10) {
+                Button("Сохранить итог", action: onSave)
+                    .primaryGlass()
+                    .disabled(text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    .accessibilityIdentifier("saveResult")
+                Button("Пропустить", action: onSkip)
+                    .secondaryGlass()
+                    .accessibilityIdentifier("skipResult")
+            }
+            .font(.subheadline.weight(.semibold))
+        }
+        .card(tint: Theme.done)
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("resultPrompt")
     }
 }

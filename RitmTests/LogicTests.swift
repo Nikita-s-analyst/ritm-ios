@@ -620,3 +620,82 @@ final class Schema3ContractTests: XCTestCase {
         XCTAssertFalse(GoalColor.allCases.contains { $0.hex == 0x5B9BFF }, "синий — для задач без цели")
     }
 }
+
+final class NotesMarkdownTests: XCTestCase {
+    func testListsHeadingsAndInline() {
+        let a = NotesMarkdown.render("# План\n- **важно**\n- [ ] купить\n- [x] сделано\n1. первый")
+        XCTAssertEqual(String(a.characters), "План\n• важно\n☐ купить\n☑ сделано\n1. первый")
+        let bold = a.runs.first { String(a[$0.range].characters) == "важно" }
+        XCTAssertEqual(bold?.inlinePresentationIntent, .stronglyEmphasized)
+    }
+
+    func testURLWithUnderscoresStaysIntact() {
+        let a = NotesMarkdown.render("см. https://example.com/a_b_c и *курсив*")
+        XCTAssertEqual(String(a.characters), "см. https://example.com/a_b_c и курсив")
+        XCTAssertTrue(a.runs.contains { $0.link?.absoluteString == "https://example.com/a_b_c" })
+    }
+
+    func testMarkdownLink() {
+        let a = NotesMarkdown.render("[репо](https://github.com/Nikita-s-analyst/ritm-ios)")
+        XCTAssertEqual(String(a.characters), "репо")
+        XCTAssertEqual(a.runs.first?.link?.host, "github.com")
+    }
+
+    func testPlainTextUnchanged() {
+        XCTAssertEqual(String(NotesMarkdown.render("просто текст\nвторая строка").characters), "просто текст\nвторая строка")
+    }
+}
+
+final class DayLoadTests: XCTestCase {
+    func testBusyLabelsAndHeat() {
+        let tasks = [T.todo("А", start: T.at(10), due: T.at(12)),
+                     T.todo("Б", start: T.at(13), due: T.at(17, 15)),
+                     TaskSnapshot(title: "Б2", status: .backlog)]
+        let busy = DayLoad.busy(on: T.at(0), tasks, T.cal)
+        XCTAssertEqual(busy, 6.25 * 3600)
+        XCTAssertEqual(DayLoad.label(busy), "плотно")
+        XCTAssertEqual(DayLoad.label(2 * 3600), "легко")
+        XCTAssertEqual(DayLoad.label(0), "свободно")
+        XCTAssertEqual(DayLoad.text(busy), NagText.minutesText(375))
+        XCTAssertEqual(DayLoad.short(1.5 * 3600), "1.5 ч")
+        XCTAssertEqual(DayLoad.short(6 * 3600), "6 ч")
+        XCTAssertEqual(DayLoad.heat(0), 0)
+        XCTAssertEqual(DayLoad.heat(20 * 3600), DayLoad.heat(8 * 3600), "выше 8 ч — одинаково ярко")
+        XCTAssertLessThan(DayLoad.heat(2 * 3600), DayLoad.heat(6 * 3600))
+    }
+
+    func testTimelineLanesAndGaps() {
+        let a = T.todo("А", start: T.at(10), due: T.at(11))
+        let b = T.todo("Б", start: T.at(10, 30), due: T.at(12))
+        let c = T.todo("В", start: T.at(15), due: T.at(16))
+        let blocks = Timeline.layout(day: T.at(0), [c, b, a], T.cal)
+        XCTAssertEqual(blocks.map(\.task.title), ["А", "Б", "В"])
+        XCTAssertEqual(blocks.map(\.lane), [0, 1, 0])
+        XCTAssertEqual(blocks.map(\.lanes), [2, 2, 1])
+        XCTAssertEqual(Timeline.hours(blocks, day: T.at(0), T.cal), 9...21)
+        // вчерашний вечер: окна 12–15 и 16–21, утро до 10 короче полутора часов
+        let gaps = Timeline.gaps(blocks, day: T.at(0), now: T.at(8, day: -1), T.cal)
+        XCTAssertEqual(gaps, [TimelineGap(start: T.at(12), end: T.at(15)), TimelineGap(start: T.at(16), end: T.at(21))])
+        // сегодня в 15:30 — только окно после текущей задачи
+        XCTAssertEqual(Timeline.gaps(blocks, day: T.at(0), now: T.at(15, 30), T.cal), [TimelineGap(start: T.at(16), end: T.at(21))])
+    }
+
+    func testTimelineExtendsHours() {
+        let late = T.todo("Поздно", start: T.at(22), due: T.at(23, 30))
+        let blocks = Timeline.layout(day: T.at(0), [late], T.cal)
+        XCTAssertEqual(Timeline.hours(blocks, day: T.at(0), T.cal), 9...24)
+    }
+
+    func testDayProgress() {
+        let now = T.at(14)
+        let tasks = [TaskSnapshot(title: "Сделано", status: .done, startAt: T.at(9), dueAt: T.at(10), completedAt: T.at(10)),
+                     TaskSnapshot(title: "Вчера сделано", status: .done, completedAt: T.at(10, day: -1)),
+                     T.doing(start: T.at(13), due: T.at(15)),
+                     T.todo("Позже", start: T.at(16), due: T.at(17, 30)),
+                     T.todo("Завтра", start: T.at(10, day: 1), due: T.at(11, day: 1))]
+        let p = DayProgress.make(tasks, now: now, T.cal)
+        XCTAssertEqual(p.done, 1)
+        XCTAssertEqual(p.total, 3)
+        XCTAssertEqual(p.remaining, 2.5 * 3600, "час до конца текущей + полтора часа следующей")
+    }
+}

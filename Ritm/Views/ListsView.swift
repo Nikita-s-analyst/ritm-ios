@@ -149,6 +149,7 @@ struct BacklogRow: View {
 struct DoneView: View {
     @EnvironmentObject private var store: TaskStore
     @State private var reopening: TaskSnapshot?
+    @State private var editing: TaskSnapshot?
 
     var body: some View {
         let now = Date.now
@@ -164,18 +165,24 @@ struct DoneView: View {
                             Text("Готово в \(RitmCalendar.relative(c, now: now)) · в архив через \(Minutes.text(from: now, to: c.addingTimeInterval(TaskRules.archiveAfter)))")
                                 .font(.caption).foregroundStyle(Theme.secondaryText)
                         }
+                        if !t.result.isEmpty {
+                            Text("Итог: " + t.result).font(.subheadline).foregroundStyle(Color(white: 0.8)).lineLimit(3)
+                        }
                     }
+                    .contentShape(Rectangle())
+                    .onTapGesture { editing = t }
                     .swipeActions {
                         Button("Удалить", role: .destructive) { store.delete(t.id) }
                         Button("Вернуть") { reopening = t }.tint(Theme.todo)
                     }
                 }
             } footer: {
-                Text("Через 24 часа после закрытия задача уходит в архив (Ещё → Архив).")
+                Text("Тапни задачу, чтобы дописать итог. Через 24 часа после закрытия задача уходит в архив (Ещё → Архив).")
             }
         }
         .navigationTitle("Готово")
         .sheet(item: $reopening) { t in ScheduleSheet(task: t) }
+        .sheet(item: $editing) { t in TaskFormView(mode: .edit(t)) }
     }
 }
 
@@ -193,6 +200,9 @@ struct ArchiveView: View {
                     Text(t.title)
                     if let c = t.completedAt {
                         Text(RitmCalendar.relative(c, now: now)).font(.caption).foregroundStyle(Theme.secondaryText)
+                    }
+                    if !t.result.isEmpty {
+                        Text("Итог: " + t.result).font(.caption).foregroundStyle(Color(white: 0.75)).lineLimit(2)
                     }
                 }
                 .swipeActions { Button("Удалить", role: .destructive) { store.delete(t.id) } }

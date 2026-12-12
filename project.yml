@@ -45,8 +45,10 @@ targets:
         excludes:
           - Info.plist
       - path: Ritm/Core/WidgetShared.swift
+      - path: Ritm/Core/LiveActivityShared.swift
     settings:
       base:
+        SWIFT_ACTIVE_COMPILATION_CONDITIONS: "$(inherited) WIDGET_EXTENSION"
         PRODUCT_BUNDLE_IDENTIFIER: dev.nikita.ritm.widget
         PRODUCT_NAME: RitmWidget
         GENERATE_INFOPLIST_FILE: YES

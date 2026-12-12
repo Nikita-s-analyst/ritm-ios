@@ -87,7 +87,7 @@ struct NotesText: View {
     let text: String
     var lineLimit: Int? = nil
     var body: some View {
-        Text(Links.attributed(text))
+        Text(NotesMarkdown.render(text))
             .font(.subheadline)
             .foregroundStyle(Color(white: 0.8))
             .tint(Theme.todo)
@@ -95,5 +95,71 @@ struct NotesText: View {
             .multilineTextAlignment(.leading)
             .fixedSize(horizontal: false, vertical: true)
             .accessibilityIdentifier("notesText")
+    }
+}
+
+extension Color {
+    init(hex: UInt32) {
+        self.init(red: Double((hex >> 16) & 0xFF) / 255, green: Double((hex >> 8) & 0xFF) / 255, blue: Double(hex & 0xFF) / 255)
+    }
+}
+
+extension GoalColor {
+    var color: Color { Color(hex: hex) }
+}
+
+extension Theme {
+    /// Цвет задачи на шкале и в списках: цвет цели, иначе синий
+    static func taskColor(_ t: TaskSnapshot, goals: [GoalSnapshot]) -> Color {
+        if let g = t.goalID.flatMap({ id in goals.first { $0.id == id } }) { return g.displayColor.color }
+        return todo
+    }
+
+    static func goal(_ id: UUID?, in goals: [GoalSnapshot]) -> GoalSnapshot? {
+        id.flatMap { id in goals.first { $0.id == id } }
+    }
+}
+
+/// Кружок прогресса дня: «2 из 5»
+struct ProgressRing: View {
+    let progress: Double
+    var color: Color = Theme.done
+    var size: CGFloat = 44
+    var body: some View {
+        ZStack {
+            Circle().stroke(Color.white.opacity(0.1), lineWidth: 5)
+            Circle().trim(from: 0, to: max(0.001, min(progress, 1)))
+                .stroke(color, style: StrokeStyle(lineWidth: 5, lineCap: .round))
+                .rotationEffect(.degrees(-90))
+        }
+        .frame(width: size, height: size)
+    }
+}
+
+/// Чек-лист задачи: тап по пункту отмечает его
+struct ChecklistView: View {
+    let items: [CheckItem]
+    let onToggle: (UUID) -> Void
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            ForEach(items) { item in
+                Button { onToggle(item.id) } label: {
+                    HStack(alignment: .firstTextBaseline, spacing: 10) {
+                        Image(systemName: item.done ? "checkmark.circle.fill" : "circle")
+                            .foregroundStyle(item.done ? Theme.done : Theme.secondaryText)
+                        Text(item.text)
+                            .font(.subheadline)
+                            .strikethrough(item.done, color: Theme.secondaryText)
+                            .foregroundStyle(item.done ? Theme.secondaryText : Color(white: 0.9))
+                            .multilineTextAlignment(.leading)
+                        Spacer(minLength: 0)
+                    }
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityIdentifier("checkItem")
+                .accessibilityValue(item.done ? "отмечен" : "не отмечен")
+            }
+        }
     }
 }

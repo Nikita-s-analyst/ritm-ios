@@ -1,91 +1,119 @@
 import WidgetKit
 import SwiftUI
+import ActivityKit
+import AppIntents
 
-// Тестовый виджет: проверяем, что после Sideloadly виджет видит данные приложения через общую папку.
+// Расширение «Ритма»: только Live Activity — плашка задачи в работе.
+// Виджет на рабочем столе убран: Sideloadly не даёт общую папку (App Group), без неё он не видит задачи.
 
-struct RitmEntry: TimelineEntry {
-    let date: Date
-    let snapshot: WidgetSnapshot?
-    let containerOK: Bool
+private let accent = Color(red: 1.0, green: 0.62, blue: 0.23)
+private let alarm = Color(red: 1.0, green: 0.42, blue: 0.37)
+private let secondary = Color(white: 0.62)
+
+private func hex(_ v: UInt32) -> Color {
+    Color(red: Double((v >> 16) & 0xFF) / 255, green: Double((v >> 8) & 0xFF) / 255, blue: Double(v & 0xFF) / 255)
 }
 
-struct RitmProvider: TimelineProvider {
-    func placeholder(in context: Context) -> RitmEntry {
-        RitmEntry(date: .now, snapshot: WidgetSnapshot(currentTitle: "Дописать спецификацию", currentDue: .now.addingTimeInterval(1800),
-                                                       nextTitle: "Созвон", nextStart: .now.addingTimeInterval(3600), writtenAt: .now),
-                  containerOK: true)
-    }
+private func hm(_ d: Date) -> String {
+    let f = DateFormatter()
+    f.locale = Locale(identifier: "ru_RU")
+    f.dateFormat = "HH:mm"
+    return f.string(from: d)
+}
 
-    func getSnapshot(in context: Context, completion: @escaping (RitmEntry) -> Void) {
-        completion(context.isPreview ? placeholder(in: context) : entry())
-    }
-
-    func getTimeline(in context: Context, completion: @escaping (Timeline<RitmEntry>) -> Void) {
-        completion(Timeline(entries: [entry()], policy: .after(.now.addingTimeInterval(15 * 60))))
-    }
-
-    private func entry() -> RitmEntry {
-        RitmEntry(date: .now, snapshot: WidgetShared.read(), containerOK: WidgetShared.containerAvailable)
+/// Оставшееся время: обратный отсчёт до дедлайна (после него — 0:00, плашка краснеет при следующем обновлении)
+private struct Remaining: View {
+    let state: RitmActivityAttributes.ContentState
+    var body: some View {
+        if state.dueAt > .now {
+            Text(timerInterval: Date.now...state.dueAt, countsDown: true)
+                .monospacedDigit()
+        } else {
+            Text("время вышло").foregroundStyle(alarm)
+        }
     }
 }
 
-struct RitmWidgetView: View {
-    let entry: RitmEntry
-    private let accent = Color(red: 1.0, green: 0.62, blue: 0.23)
-    private let secondary = Color(white: 0.62)
+struct LockScreenView: View {
+    let context: ActivityViewContext<RitmActivityAttributes>
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            HStack {
-                Text("РИТМ · тест виджета").font(.caption2.weight(.bold)).foregroundStyle(accent)
+        let s = context.state
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 8) {
+                Text("В РАБОТЕ").font(.caption2.weight(.bold)).foregroundStyle(accent)
+                if let g = s.goalLabel {
+                    Text(g).font(.caption2.weight(.semibold)).lineLimit(1)
+                        .foregroundStyle(s.goalColor.map(hex) ?? secondary)
+                }
                 Spacer()
-                Text(entry.containerOK ? "общая папка ✓" : "общая папка ✗")
-                    .font(.caption2.weight(.semibold))
-                    .foregroundStyle(entry.containerOK ? .green : .red)
+                Remaining(state: s).font(.headline).foregroundStyle(.white)
             }
-            if !entry.containerOK {
-                Text("Виджет не видит данные приложения").font(.headline)
-                Text("Подпись без App Group — виджет так не сделать").font(.caption).foregroundStyle(secondary)
-            } else if let s = entry.snapshot {
-                Text(s.currentTitle ?? "Ничего не в работе").font(.headline).lineLimit(2)
-                if let due = s.currentDue {
-                    HStack(spacing: 4) {
-                        Text(due < .now ? "просрочено" : "до дедлайна")
-                        Text(due, style: .relative)
-                    }
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(due < .now ? .red : secondary)
+            Text(s.title).font(.headline).foregroundStyle(.white).lineLimit(2)
+            ProgressView(timerInterval: s.takenAt...max(s.dueAt, s.takenAt.addingTimeInterval(60)), countsDown: false) {
+                EmptyView()
+            } currentValueLabel: {
+                EmptyView()
+            }
+            .tint(accent)
+            HStack {
+                Text("до \(hm(s.dueAt))" + (s.total > 0 ? " · чек-лист \(s.checked)/\(s.total)" : ""))
+                    .font(.caption).foregroundStyle(secondary)
+                Spacer()
+                Button(intent: CompleteTaskIntent(taskID: context.attributes.taskID)) {
+                    Text("Готово").font(.subheadline.weight(.bold)).padding(.horizontal, 6)
                 }
-                Spacer(minLength: 0)
-                if let next = s.nextTitle {
-                    Text("Дальше: \(next)" + (s.nextStart.map { " · " + $0.formatted(date: .omitted, time: .shortened) } ?? ""))
-                        .font(.caption).foregroundStyle(secondary).lineLimit(1)
-                }
-                Text("данные от " + s.writtenAt.formatted(date: .omitted, time: .shortened))
-                    .font(.caption2).foregroundStyle(secondary)
-            } else {
-                Text("Папка есть, данных нет").font(.headline)
-                Text("Открой «Ритм» один раз — он запишет текущую задачу").font(.caption).foregroundStyle(secondary)
+                .tint(accent)
+                .buttonStyle(.borderedProminent)
             }
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        .environment(\.locale, Locale(identifier: "ru_RU"))
+        .padding(16)
+        .activityBackgroundTint(Color(red: 0.05, green: 0.055, blue: 0.067))
+        .activitySystemActionForegroundColor(accent)
     }
 }
 
-struct RitmNowWidget: Widget {
+struct RitmLiveActivity: Widget {
     var body: some WidgetConfiguration {
-        StaticConfiguration(kind: WidgetShared.kind, provider: RitmProvider()) { entry in
-            RitmWidgetView(entry: entry)
-                .containerBackground(Color(red: 0.05, green: 0.055, blue: 0.067), for: .widget)
+        ActivityConfiguration(for: RitmActivityAttributes.self) { context in
+            LockScreenView(context: context)
+                .environment(\.locale, Locale(identifier: "ru_RU"))
+        } dynamicIsland: { context in
+            let s = context.state
+            return DynamicIsland {
+                DynamicIslandExpandedRegion(.leading) {
+                    Image(systemName: "timer").foregroundStyle(accent).padding(.leading, 4)
+                }
+                DynamicIslandExpandedRegion(.trailing) {
+                    Remaining(state: s).font(.headline).padding(.trailing, 4)
+                }
+                DynamicIslandExpandedRegion(.center) {
+                    Text(s.title).font(.headline).lineLimit(1)
+                }
+                DynamicIslandExpandedRegion(.bottom) {
+                    HStack {
+                        Text("до \(hm(s.dueAt))").font(.caption).foregroundStyle(secondary)
+                        Spacer()
+                        Button(intent: CompleteTaskIntent(taskID: context.attributes.taskID)) {
+                            Text("Готово").font(.subheadline.weight(.bold))
+                        }
+                        .tint(accent)
+                        .buttonStyle(.borderedProminent)
+                    }
+                }
+            } compactLeading: {
+                Image(systemName: "timer").foregroundStyle(accent)
+            } compactTrailing: {
+                Remaining(state: s).frame(maxWidth: 52).font(.caption.weight(.semibold))
+            } minimal: {
+                Image(systemName: "timer").foregroundStyle(accent)
+            }
+            .keylineTint(accent)
         }
-        .configurationDisplayName("Ритм — сейчас")
-        .description("Тест: видит ли виджет задачи приложения")
-        .supportedFamilies([.systemMedium])
     }
 }
 
 @main
 struct RitmWidgetBundle: WidgetBundle {
-    var body: some Widget { RitmNowWidget() }
+    var body: some Widget { RitmLiveActivity() }
 }

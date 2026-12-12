@@ -5,5 +5,8 @@
 	<!-- ProMotion: разрешить 120 Гц на iPhone. Без этого ключа анимации ограничены 60 кадрами. -->
 	<key>CADisableMinimumFrameDurationOnPhone</key>
 	<true/>
+	<!-- Live Activity: плашка задачи в работе на экране блокировки и в Dynamic Island -->
+	<key>NSSupportsLiveActivities</key>
+	<true/>
 </dict>
 </plist>

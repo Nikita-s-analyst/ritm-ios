@@ -27,14 +27,15 @@ struct GoalCard: View {
     let openTasks: Int
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            HStack(alignment: .firstTextBaseline) {
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                Circle().fill(goal.displayColor.color).frame(width: 10, height: 10)
                 Text(goal.title).font(.headline).foregroundStyle(.primary).multilineTextAlignment(.leading)
                 Spacer()
                 Text("\(goal.closedCount) из \(goal.stages.count)").font(.subheadline.weight(.semibold))
-                    .foregroundStyle(goal.isCompleted ? Theme.done : Theme.accent)
+                    .foregroundStyle(goal.isCompleted ? Theme.done : goal.displayColor.color)
             }
             StageProgressBar(total: goal.stages.count, closed: goal.closedCount,
-                             color: goal.isCompleted ? Theme.done : Theme.accent)
+                             color: goal.isCompleted ? Theme.done : goal.displayColor.color)
             HStack {
                 if let i = goal.currentIndex {
                     Text("Этап \(i + 1) · \(goal.stages[i].title)").lineLimit(1)
@@ -182,7 +183,7 @@ struct GoalDetailView: View {
                     Text(g.title).font(.title2.weight(.bold)).accessibilityIdentifier("goalTitle")
                     if !g.notes.isEmpty { Text(g.notes).font(.subheadline).foregroundStyle(Theme.secondaryText) }
                     StageProgressBar(total: g.stages.count, closed: g.closedCount,
-                                     color: g.isCompleted ? Theme.done : Theme.accent, height: 10)
+                                     color: g.isCompleted ? Theme.done : g.displayColor.color, height: 10)
                         .padding(.top, 8)
                     HStack {
                         Text("Закрыто \(g.closedCount) из \(g.stages.count)").accessibilityIdentifier("goalProgressText")
@@ -358,6 +359,8 @@ struct GoalFormView: View {
     @State private var error: String?
     @State private var confirmDelete = false
     @State private var confirmDeleteAll = false
+    /// nil — автоматический цвет
+    @State private var color: GoalColor?
 
     init(mode: Mode) {
         self.mode = mode
@@ -366,12 +369,17 @@ struct GoalFormView: View {
             _title = State(initialValue: "")
             _notes = State(initialValue: "")
             _stages = State(initialValue: [StageSnapshot(title: "")])
+            _color = State(initialValue: nil)
         case .edit(let g):
             _title = State(initialValue: g.title)
             _notes = State(initialValue: g.notes)
             _stages = State(initialValue: g.stages)
+            _color = State(initialValue: g.color)
         }
     }
+
+    /// Цвет, который цель получит без выбора: у новой — по временному id не угадать, берём первый
+    private var autoColor: GoalColor { existing.map { GoalColor.auto(for: $0.id) } ?? .violet }
 
     private var goalTaskCount: Int { existing.map { store.taskCount(goal: $0.id) } ?? 0 }
 
@@ -389,6 +397,28 @@ struct GoalFormView: View {
                         .accessibilityIdentifier("goalTitleField")
                     TextField("Зачем она тебе (необязательно)", text: $notes, axis: .vertical)
                         .lineLimit(1...4)
+                }
+
+                Section {
+                    HStack(spacing: 0) {
+                        ForEach(GoalColor.allCases, id: \.self) { c in
+                            let on = (color ?? autoColor) == c
+                            Button { color = c } label: {
+                                Circle().fill(c.color)
+                                    .frame(width: 30, height: 30)
+                                    .overlay { if on { Circle().strokeBorder(.white, lineWidth: 3).padding(-5) } }
+                                    .frame(maxWidth: .infinity, minHeight: 44)
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityLabel(c.title)
+                            .accessibilityAddTraits(on ? .isSelected : [])
+                            .accessibilityIdentifier("goalColor-\(c.rawValue)")
+                        }
+                    }
+                } header: {
+                    Text("Цвет")
+                } footer: {
+                    Text("Цветом цели подсвечиваются её задачи на «Сейчас» и на шкале дня в «Плане».")
                 }
 
                 Section {
@@ -438,6 +468,12 @@ struct GoalFormView: View {
                     }
                 }
             }
+            .onAppear {
+                // новой цели сразу даём цвет, которого ещё нет у активных целей
+                guard existing == nil, color == nil else { return }
+                let used = Set(store.goals().filter { !$0.isCompleted }.map(\.displayColor))
+                color = GoalColor.allCases.first { !used.contains($0) } ?? .violet
+            }
             .navigationTitle(existing == nil ? "Новая цель" : "Цель")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -469,6 +505,7 @@ struct GoalFormView: View {
         var g = existing ?? GoalSnapshot(title: "", stages: [])
         g.title = title
         g.notes = notes.trimmingCharacters(in: .whitespacesAndNewlines)
+        g.color = color
         // пустые этапы в конце просто отбрасываем
         var st = stages
         while let last = st.last, last.title.trimmingCharacters(in: .whitespaces).isEmpty, last.condition.isEmpty, st.count > 1 { st.removeLast() }

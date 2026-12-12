@@ -88,7 +88,7 @@ final class RitmUITests: XCTestCase {
         XCTAssertTrue(title.waitForExistence(timeout: 5))
         title.tap()
         title.typeText("Купить шины")
-        app.segmentedControls.buttons["Бэклог"].tap()
+        element(app, "statusBacklog").tap()
         element(app, "saveTask").tap()
         XCTAssertTrue(waitGone(element(app, "saveTask")))
         XCTAssertFalse(element(app, "backlogLink").exists, "бэклога больше нет на «Сейчас»")
@@ -108,6 +108,33 @@ final class RitmUITests: XCTestCase {
         element(app, "currentDone").tap()
         XCTAssertTrue(element(app, "emptyCurrent").waitForExistence(timeout: 5), "после «Готово» в работе пусто")
         assertAlive(app, "после завершения")
+    }
+
+    func testCompleteAsksForResult() {
+        let app = launch()
+        XCTAssertTrue(element(app, "currentDone").waitForExistence(timeout: 10))
+        element(app, "currentDone").tap()
+        let field = element(app, "resultField")
+        XCTAssertTrue(field.waitForExistence(timeout: 5), "после «Готово» — предложение записать итог")
+        field.tap()
+        field.typeText("Разобрал всё")
+        element(app, "saveResult").tap()
+        XCTAssertTrue(waitGone(field), "итог сохранён — плашка ушла")
+        app.tabBars.buttons["Ещё"].tap()
+        element(app, "doneLink").tap()
+        XCTAssertTrue(labeled(app, "Итог: Разобрал всё").waitForExistence(timeout: 5), "итог виден в «Готово»")
+    }
+
+    func testChecklistOnCurrentCard() {
+        let app = launch()
+        let first = element(app, "checkItem")
+        XCTAssertTrue(first.waitForExistence(timeout: 10), "чек-лист на карточке «В работе»")
+        let items = app.descendants(matching: .any).matching(identifier: "checkItem")
+        let second = items.element(boundBy: 1)
+        XCTAssertEqual(second.value as? String, "не отмечен")
+        second.tap()
+        let p = NSPredicate(format: "value == %@", "отмечен")
+        XCTAssertEqual(XCTWaiter().wait(for: [expectation(for: p, evaluatedWith: second)], timeout: 5), .completed)
     }
 
     func testTakeWhenBusyAsksAndCompletesCurrent() {

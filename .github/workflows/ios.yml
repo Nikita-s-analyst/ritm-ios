@@ -100,12 +100,9 @@ jobs:
           rm -rf Payload/Ritm.app/PlugIns
           zip -qry Ritm.ipa Payload
 
-          # 2) Ritm-widget-test.ipa — с виджетом; права (App Group) вшиты ad-hoc подписью, чтобы Sideloadly их увидел
+          # 2) Ritm-live.ipa — с расширением Live Activity (плашка в работе). Общая папка ей не нужна, прав не вшиваем
           rm -rf Payload && mkdir Payload && cp -R "$APP" Payload/
-          codesign -f -s - --entitlements Config/RitmWidget.entitlements Payload/Ritm.app/PlugIns/RitmWidget.appex
-          codesign -f -s - --entitlements Config/Ritm.entitlements Payload/Ritm.app
-          codesign -d --entitlements - Payload/Ritm.app 2>&1 | tee -a xcode-version.txt
-          zip -qry Ritm-widget-test.ipa Payload
+          zip -qry Ritm-live.ipa Payload
           ls -la *.ipa
 
       - name: Screenshots (simulator)
@@ -115,8 +112,8 @@ jobs:
         run: |
           gh release delete latest -y --cleanup-tag || true
           git push origin :refs/tags/latest || true
-          NOTES="Сборка #${{ github.run_number }} из ${GITHUB_SHA::7}. Ritm.ipa — основная. Ritm-widget-test.ipa — та же сборка с тестовым виджетом и App Group."
-          gh release create latest Ritm.ipa Ritm-widget-test.ipa shots/*.png xcode-version.txt \
+          NOTES="Сборка #${{ github.run_number }} из ${GITHUB_SHA::7}. Ritm.ipa — основная, без расширения. Ritm-live.ipa — та же сборка с Live Activity (плашка задачи в работе)."
+          gh release create latest Ritm.ipa Ritm-live.ipa shots/*.png xcode-version.txt \
             --title "Последняя сборка" --notes "$NOTES" --prerelease --target "$GITHUB_SHA"
 
       - name: Upload logs (always)

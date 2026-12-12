@@ -48,6 +48,8 @@ struct RootView: View {
             store.refresh()
             notifications.reschedule(store.snapshots())
             WidgetBridge.publish(store.snapshots())
+            // задачу могли взять из уведомления в фоне — плашку запускаем, когда приложение открыто
+            LiveActivityManager.shared.sync(store.snapshots(), goals: store.goals())
         }
         .onChange(of: notifications.pendingConflictTaskID) { _, id in
             if id != nil { tab = .now }
@@ -55,6 +57,7 @@ struct RootView: View {
         .task {
             await notifications.requestAuthorization()
             notifications.reschedule(store.snapshots())
+            LiveActivityManager.shared.sync(store.snapshots(), goals: store.goals())
         }
     }
 }

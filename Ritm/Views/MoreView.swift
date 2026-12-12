@@ -101,12 +101,12 @@ struct MoreView: View {
                 }
 
                 Section {
-                    LabeledContent("Общая папка (App Group)", value: WidgetShared.containerAvailable ? "доступна" : "нет")
-                        .accessibilityIdentifier("appGroupStatus")
+                    LabeledContent("Live Activity", value: LiveActivityManager.shared.statusText)
+                        .accessibilityIdentifier("liveActivityStatus")
                 } header: {
-                    Text("Виджет")
+                    Text("Плашка на экране блокировки")
                 } footer: {
-                    Text("Если «нет» — подпись не дала приложению общую папку, и виджет не увидит задачи.")
+                    Text("Работает в сборке Ritm-live.ipa: возьми задачу в работу — плашка с таймером и кнопкой «Готово» появится на экране блокировки и в Dynamic Island.")
                 }
 
                 Section("Подпись") {
