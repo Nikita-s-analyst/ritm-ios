@@ -181,7 +181,7 @@ struct GoalDetailView: View {
             VStack(alignment: .leading, spacing: 12) {
                 VStack(alignment: .leading, spacing: 6) {
                     Text(g.title).font(.title2.weight(.bold)).accessibilityIdentifier("goalTitle")
-                    if !g.notes.isEmpty { Text(g.notes).font(.subheadline).foregroundStyle(Theme.secondaryText) }
+                    if !g.notes.isEmpty { Text(NotesMarkdown.render(g.notes)).font(.subheadline).foregroundStyle(Theme.secondaryText).tint(Theme.todo) }
                     StageProgressBar(total: g.stages.count, closed: g.closedCount,
                                      color: g.isCompleted ? Theme.done : g.displayColor.color, height: 10)
                         .padding(.top, 8)

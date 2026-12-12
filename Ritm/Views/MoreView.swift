@@ -217,7 +217,7 @@ struct MoreView: View {
             } else {
                 store.apply(plan)
                 message = "Задач добавлено: \(plan.newCount), обновлено: \(plan.updatedCount)"
-                    + (plan.goals.isEmpty ? "" : "\nЦелей загружено: \(plan.goals.count)")
+                    + (plan.goals.isEmpty ? "" : "\nЦелей добавлено: \(plan.newGoals), обновлено: \(plan.updatedGoals)")
             }
         }
     }

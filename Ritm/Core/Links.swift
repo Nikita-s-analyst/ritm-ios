@@ -35,6 +35,11 @@ enum Links {
 /// Markdown в описании: **жирный**, *курсив*, `код`, [ссылки](url), списки «- », «1. », заголовки «#», чек-боксы «- [ ]».
 /// SwiftUI Text умеет только строчную разметку, поэтому строки списков и заголовков разбираем сами.
 enum NotesMarkdown {
+    /// Текст без разметки — для превью в одну строку («**Что знать:** топик» → «Что знать: топик»)
+    static func plain(_ text: String) -> String {
+        String(render(text).characters).replacingOccurrences(of: "\n", with: " ")
+    }
+
     static func render(_ text: String) -> AttributedString {
         var out = AttributedString()
         let lines = text.components(separatedBy: "\n")

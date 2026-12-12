@@ -71,6 +71,8 @@ struct ImportPlan: Equatable {
     var upserts: [TaskSnapshot]
     var newCount: Int
     var updatedCount: Int
+    var newGoals = 0
+    var updatedGoals = 0
 }
 
 struct ImportFailure: Error, Equatable, LocalizedError {
@@ -111,6 +113,7 @@ enum TaskImporter {
         // --- цели
         let goalsByID = Dictionary(existingGoals.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
         var goalsOut: [GoalSnapshot] = []
+        var newGoals = 0, updatedGoals = 0
         var seenGoals = Set<UUID>()
         for (i, dto) in fileGoals.enumerated() {
             let title = (dto.title ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
@@ -161,6 +164,7 @@ enum TaskImporter {
                                                       createdAt: created ?? old?.createdAt ?? orderStamp(now, i), completedAt: nil,
                                                       color: color), now: now)
             goalsOut.append(g)
+            if old != nil { updatedGoals += 1 } else { newGoals += 1 }
         }
         // цели, на которые могут ссылаться задачи: из файла и (в merge) существующие
         var goalPool = goalsOut
@@ -303,7 +307,8 @@ enum TaskImporter {
         }
 
         if !errors.isEmpty { return .failure(ImportFailure(messages: errors)) }
-        return .success(ImportPlan(mode: mode, goals: goalsOut, upserts: result, newCount: newCount, updatedCount: updatedCount))
+        return .success(ImportPlan(mode: mode, goals: goalsOut, upserts: result, newCount: newCount, updatedCount: updatedCount,
+                                   newGoals: newGoals, updatedGoals: updatedGoals))
     }
 
     // MARK: строгий контракт — неизвестные поля не игнорируем молча

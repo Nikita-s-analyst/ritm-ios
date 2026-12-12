@@ -699,3 +699,17 @@ final class DayLoadTests: XCTestCase {
         XCTAssertEqual(p.remaining, 2.5 * 3600, "час до конца текущей + полтора часа следующей")
     }
 }
+
+final class ImportGoalCountTests: XCTestCase {
+    func testGoalsNewAndUpdatedCounted() throws {
+        let old = GoalSnapshot(title: "Старая", stages: [StageSnapshot(title: "1")])
+        let json = #"{"schema":3,"goals":[{"id":"\#(old.id.uuidString)","title":"Старая","stages":[{"title":"1"}]},{"title":"Новая","stages":[{"title":"1"}]}]}"#
+        let plan = try TaskImporter.plan(Data(json.utf8), existing: [], existingGoals: [old]).get()
+        XCTAssertEqual(plan.newGoals, 1)
+        XCTAssertEqual(plan.updatedGoals, 1)
+    }
+
+    func testPlainPreviewHasNoMarkup() {
+        XCTAssertEqual(NotesMarkdown.plain("**Что знать:** топик\n- *раз*"), "Что знать: топик • раз")
+    }
+}

@@ -127,7 +127,8 @@ struct BacklogRow: View {
                     if !task.notes.isEmpty {
                         HStack(spacing: 4) {
                             if !Links.find(in: task.notes).isEmpty { Image(systemName: "link") }
-                            Text(task.notes).lineLimit(1)
+                            // превью — без ссылок и разметки, одной строкой
+                            Text(NotesMarkdown.plain(task.notes)).lineLimit(1)
                         }
                         .font(.caption).foregroundStyle(Theme.secondaryText)
                     }
