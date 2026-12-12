@@ -187,6 +187,7 @@ final class MigrationTests: XCTestCase {
 }
 
 final class GoalDeleteWithTasksTests: XCTestCase {
+    @MainActor
     func testDeleteGoalWithTasksRemovesOnlyItsTasks() throws {
         let container = try Persistence.makeContainer(inMemory: true)
         let store = TaskStore(context: container.mainContext)
