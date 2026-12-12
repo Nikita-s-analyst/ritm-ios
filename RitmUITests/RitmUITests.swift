@@ -368,6 +368,56 @@ final class RitmUITests: XCTestCase {
         app.tabBars.buttons["Сейчас"].tap()
         XCTAssertTrue(labeled(app, "Тестовая задача").waitForExistence(timeout: 5))
     }
+
+    // MARK: финансы
+
+    func testQuickExpenseByCategoryTap() {
+        let app = launch(demo: false, screen: "finance")
+        let menu = element(app, "financeMenu")
+        XCTAssertTrue(menu.waitForExistence(timeout: 10))
+        menu.tap()
+        let expense = app.buttons["Трата"]
+        XCTAssertTrue(expense.waitForExistence(timeout: 5), "в меню «⋯» есть «Трата»")
+        expense.tap()
+        XCTAssertTrue(element(app, "key-1").waitForExistence(timeout: 5))
+        for k in ["1", "2", "4", "0"] { element(app, "key-\(k)").tap() }
+        element(app, "cat-Еда").tap()
+        XCTAssertTrue(waitGone(element(app, "key-1")), "тап по категории сразу сохраняет")
+        XCTAssertTrue(labeled(app, "−1\u{202F}240").waitForExistence(timeout: 5), "«Свободно» ушло в минус на сумму траты")
+        XCTAssertTrue(element(app, "donut").exists)
+    }
+
+    func testSavingsPutMoney() {
+        let app = launch(screen: "finsave")
+        let total = element(app, "savedTotal")
+        XCTAssertTrue(total.waitForExistence(timeout: 10))
+        let before = total.label
+        element(app, "putButton").tap()
+        XCTAssertTrue(element(app, "key-5").waitForExistence(timeout: 5))
+        element(app, "key-5").tap()
+        element(app, "key-000").tap()
+        element(app, "saveMove").tap()
+        let p = NSPredicate(format: "label != %@", before)
+        XCTAssertEqual(XCTWaiter().wait(for: [expectation(for: p, evaluatedWith: total)], timeout: 5), .completed, "отложенное выросло")
+        XCTAssertTrue(total.label.contains("40\u{202F}000"), "35 000 + 5 000: \(total.label)")
+    }
+
+    func testSwipeDeleteOperation() {
+        let app = launch(screen: "finops")
+        let row = element(app, "txRow")
+        XCTAssertTrue(row.waitForExistence(timeout: 10))
+        let rows = app.descendants(matching: .any).matching(identifier: "txRow")
+        let before = rows.count
+        row.swipeLeft()
+        let del = app.buttons["Удалить"]
+        XCTAssertTrue(del.waitForExistence(timeout: 3), "свайп влево показывает «Удалить»")
+        del.tap()
+        let confirm = app.buttons.matching(NSPredicate(format: "label == 'Удалить'")).lastMatch
+        XCTAssertTrue(confirm.waitForExistence(timeout: 3))
+        confirm.tap()
+        let p = NSPredicate(format: "count == %d", before - 1)
+        XCTAssertEqual(XCTWaiter().wait(for: [expectation(for: p, evaluatedWith: rows)], timeout: 5), .completed)
+    }
 }
 
 private extension XCUIElementQuery {

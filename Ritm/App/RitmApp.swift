@@ -4,7 +4,7 @@ import SwiftData
 /// Параметры запуска для UI-тестов и скриншотов в CI:
 ///   -uitest     — база только в памяти, уведомления выключены
 ///   -demo       — загрузить демо-задачи
-///   -screen X   — now | backlog | done | week | month | finance | more | form
+///   -screen X   — now | backlog | done | week | month | finance | finops | finsave | finadd | more | form
 enum LaunchArgs {
     static let args = ProcessInfo.processInfo.arguments
     static var isUITest: Bool { args.contains("-uitest") }
@@ -23,6 +23,7 @@ final class AppEnv {
 
     let container: ModelContainer
     let store: TaskStore
+    let finance: FinanceStore
 
     private init() {
         do {
@@ -31,6 +32,7 @@ final class AppEnv {
             fatalError("База не открылась: \(error)")
         }
         store = TaskStore(context: container.mainContext)
+        finance = FinanceStore(context: container.mainContext)
         let notifications = NotificationManager.shared
         notifications.enabled = !LaunchArgs.isUITest
         notifications.store = store
@@ -40,7 +42,10 @@ final class AppEnv {
             notifications.reschedule(tasks)
             live.sync(tasks, goals: store?.goals() ?? [])
         }
-        if LaunchArgs.demo { DemoData.seed(store) }
+        if LaunchArgs.demo {
+            DemoData.seed(store)
+            DemoData.seedFinance(finance)
+        }
     }
 }
 
@@ -52,6 +57,7 @@ struct RitmApp: App {
         WindowGroup {
             RootView()
                 .environmentObject(AppEnv.shared.store)
+                .environmentObject(AppEnv.shared.finance)
                 .environmentObject(NotificationManager.shared)
                 .modelContainer(AppEnv.shared.container)
                 .preferredColorScheme(.dark)
@@ -131,5 +137,39 @@ enum DemoData {
         }
         try? store.context.save()
         store.refresh()
+    }
+
+    /// Демо-финансы: поступление, траты за месяц, две цели накоплений
+    @MainActor
+    static func seedFinance(_ fin: FinanceStore, now: Date = .now) {
+        let cal = RitmCalendar.calendar
+        let cats = Dictionary(fin.categories().map { ($0.name, $0.id) }, uniquingKeysWith: { a, _ in a })
+        let day: (Int, Int) -> Date = { d, h in
+            let base = cal.date(byAdding: .day, value: -d, to: cal.startOfDay(for: now))!
+            return cal.date(bySettingHour: h, minute: 10 * (d % 5), second: 0, of: base)!
+        }
+        let items: [(TxKind, Int64, String?, Int, Int, String)] = [
+            (.income, 165_000, nil, 1, 14, "Заказчик · ноябрь"),
+            (.expense, 1_240, "Еда", 0, 19, "Пятёрочка"),
+            (.expense, 380, "Транспорт", 0, 9, "Яндекс Go"),
+            (.expense, 350, "Еда", 1, 10, "Кофе"),
+            (.expense, 399, "Подписки", 2, 0, "Яндекс Плюс"),
+            (.expense, 3_891, "Одежда", 2, 18, "Кроссовки"),
+            (.expense, 2_600, "Развлечения", 3, 20, "Кино и ужин"),
+            (.expense, 1_800, "Здоровье", 4, 12, "Аптека"),
+            (.expense, 4_200, "Еда", 5, 18, "Продукты на неделю"),
+            (.expense, 700, "Другое", 6, 15, "Подарок")
+        ]
+        for (kind, rub, cat, d, h, note) in items {
+            _ = try? fin.add(Transaction(kind: kind, amount: rub * 100, categoryID: cat.flatMap { cats[$0] },
+                                         date: day(d, h), note: note, createdAt: day(d, h)), isDemo: true)
+        }
+        let car = SavingsGoal(title: "Машина", target: 500_000 * 100,
+                              deadline: cal.date(byAdding: .month, value: 12, to: RitmCalendar.startOfMonth(now)),
+                              color: 0xA78BFA, createdAt: now.addingTimeInterval(-86400 * 40))
+        let cushion = SavingsGoal(title: "Подушка: 3 месяца", target: 150_000 * 100, color: 0x2DD4BF,
+                                  createdAt: now.addingTimeInterval(-86400 * 30))
+        _ = try? fin.addGoal(car, initial: 20_000 * 100, isDemo: true)
+        _ = try? fin.addGoal(cushion, initial: 15_000 * 100, isDemo: true)
     }
 }

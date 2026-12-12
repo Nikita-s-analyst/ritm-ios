@@ -7,7 +7,7 @@ enum AppTab: Hashable {
     static var initial: AppTab {
         switch LaunchArgs.screen {
         case "week", "month": return .plan
-        case "finance": return .finance
+        case "finance", "finops", "finsave", "finadd": return .finance
         case "goals", "goal": return .goals
         case "more", "archive", "backlog", "done", "goalsDone": return .more
         default: return .now
@@ -34,7 +34,7 @@ struct RootView: View {
                 GoalsListView()
             }
             Tab("Финансы", systemImage: "creditcard", value: AppTab.finance) {
-                FinanceStubView()
+                FinanceView()
             }
             Tab("Ещё", systemImage: "ellipsis", value: AppTab.more) {
                 MoreView()
@@ -58,16 +58,6 @@ struct RootView: View {
             await notifications.requestAuthorization()
             notifications.reschedule(store.snapshots())
             LiveActivityManager.shared.sync(store.snapshots(), goals: store.goals())
-        }
-    }
-}
-
-struct FinanceStubView: View {
-    var body: some View {
-        NavigationStack {
-            ContentUnavailableView("Финансы появятся позже", systemImage: "creditcard",
-                                   description: Text("Сначала доводим до ума задачи"))
-                .navigationTitle("Финансы")
         }
     }
 }

@@ -31,6 +31,9 @@ shoot 6-form -screen form
 shoot 7-more -screen more
 shoot 8-archive -screen archive
 shoot 9-finance -screen finance
+shoot 13-fin-ops -screen finops
+shoot 14-fin-savings -screen finsave
+shoot 15-fin-add -screen finadd
 shoot 10-goals -screen goals
 shoot 11-goal -screen goal
 shoot 12-goals-done -screen goalsDone
