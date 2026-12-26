@@ -52,7 +52,24 @@ final class RulesTests: XCTestCase {
         let n = try TaskRules.take(t, all: [t], now: T.at(15, 2))
         XCTAssertEqual(n.status, .doing)
         XCTAssertEqual(n.takenAt, T.at(15, 2))
-        XCTAssertEqual(n.dueAt, T.at(16), "дедлайн не меняется")
+        XCTAssertEqual(n.startAt, T.at(15, 2), "старт = когда взял")
+        XCTAssertEqual(n.dueAt, T.at(16), "конец не меняется")
+    }
+
+    func testTakeEarlyMovesStartKeepsEnd() throws {
+        let t = T.todo(start: T.at(15), due: T.at(16))
+        let n = try TaskRules.take(t, all: [t], now: T.at(14, 40))
+        XCTAssertEqual(n.startAt, T.at(14, 40))
+        XCTAssertEqual(n.dueAt, T.at(16))
+    }
+
+    func testTakeAfterPlannedEndKeepsDuration() throws {
+        // план 15:00–15:30, взял в 15:40 — конец сдвигается, длительность 30 мин сохраняется
+        let t = T.todo(start: T.at(15), due: T.at(15, 30))
+        let n = try TaskRules.take(t, all: [t], now: T.at(15, 40))
+        XCTAssertEqual(n.startAt, T.at(15, 40))
+        XCTAssertEqual(n.dueAt, T.at(16, 10))
+        XCTAssertNoThrow(try TaskRules.validate(n))
     }
 
     func testOnlyOneInProgress() {
@@ -73,6 +90,26 @@ final class RulesTests: XCTestCase {
         let n = try TaskRules.complete(cur, now: T.at(14, 30))
         XCTAssertEqual(n.status, .done)
         XCTAssertEqual(n.completedAt, T.at(14, 30))
+        XCTAssertEqual(n.startAt, T.at(14))
+        XCTAssertEqual(n.dueAt, T.at(14, 30), "конец = когда нажал «Готово»")
+    }
+
+    func testCompleteLateMovesEnd() throws {
+        let cur = T.doing(start: T.at(14), due: T.at(15))
+        let n = try TaskRules.complete(cur, now: T.at(15, 20))
+        XCTAssertEqual(n.dueAt, T.at(15, 20))
+    }
+
+    func testCompleteTodoWithoutTaking() throws {
+        // закрыл из списка, не беря в работу: старт не трогаем, конец = сейчас
+        let t = T.todo(start: T.at(10), due: T.at(11))
+        let n = try TaskRules.complete(t, now: T.at(12))
+        XCTAssertEqual(n.startAt, T.at(10))
+        XCTAssertEqual(n.dueAt, T.at(12))
+        // закрыл раньше планового старта — старт тоже = сейчас
+        let early = try TaskRules.complete(T.todo(start: T.at(15), due: T.at(16)), now: T.at(14))
+        XCTAssertEqual(early.startAt, T.at(14))
+        XCTAssertEqual(early.dueAt, T.at(14))
     }
 
     func testReturnToTodoKeepsDuration() throws {
@@ -209,20 +246,40 @@ final class NagPlannerTests: XCTestCase {
         XCTAssertEqual(p.plan(tasks: [t], now: T.at(14)).count, 5)
     }
 
-    func testDoingNotOverdueDoesNotNag() {
+    func testDoingGetsSingleDueNag() {
         let cur = T.doing(start: T.at(14), due: T.at(16))
         let nags = planner.plan(tasks: [cur], now: T.at(14, 30))
-        XCTAssertEqual(nags.first?.fireDate, T.at(16), "пинки только после дедлайна")
-        XCTAssertEqual(nags.first?.kind, .overdue)
+        XCTAssertEqual(nags.count, 1, "по концу — один пинок, не каждую минуту")
+        XCTAssertEqual(nags.first?.fireDate, T.at(16))
+        XCTAssertEqual(nags.first?.kind, .due)
     }
 
-    func testOverdueHasPriority() {
+    func testPastDueDoesNotNagAgain() {
+        // конец прошёл — пинок уже был; дальше пинают только задачи по старту
         let cur = T.doing(start: T.at(14), due: T.at(15))
         let t = T.todo("Следующая", start: T.at(15), due: T.at(16))
         let nags = planner.plan(tasks: [cur, t], now: T.at(15, 5))
-        XCTAssertEqual(nags.first?.taskID, cur.id)
-        XCTAssertEqual(nags.first?.othersCount, 1)
-        XCTAssertEqual(nags.first?.kind, .overdue)
+        XCTAssertFalse(nags.contains { $0.taskID == cur.id })
+        XCTAssertEqual(nags.first?.taskID, t.id)
+        XCTAssertEqual(nags.first?.othersCount, 0)
+        XCTAssertTrue(planner.plan(tasks: [cur], now: T.at(15, 5)).isEmpty)
+    }
+
+    func testDueNagAlongsideStartNags() {
+        let cur = T.doing(start: T.at(14), due: T.at(15, 30))
+        let t = T.todo("Следующая", start: T.at(15), due: T.at(16))
+        let nags = planner.plan(tasks: [cur, t], now: T.at(14, 50))
+        XCTAssertEqual(nags.filter { $0.kind == .start }.count, 60)
+        let due = nags.filter { $0.kind == .due }
+        XCTAssertEqual(due.count, 1)
+        XCTAssertEqual(due.first?.fireDate, T.at(15, 30))
+        XCTAssertEqual(nags.map(\.fireDate), nags.map(\.fireDate).sorted(), "по порядку времени")
+    }
+
+    func testDueNagAtNightMovesTo8() {
+        let cur = T.doing(start: T.at(23), due: T.at(1, day: 1))
+        let nags = planner.plan(tasks: [cur], now: T.at(23, 30))
+        XCTAssertEqual(nags.first?.fireDate, T.at(8, day: 1))
     }
 
     func testEarliestStartFirst() {
@@ -278,9 +335,11 @@ final class NagPlannerTests: XCTestCase {
     func testTexts() {
         let cur = T.doing("Почта", start: T.at(14), due: T.at(14, 40))
         let other = T.todo("Kafka", start: T.at(15), due: T.at(16))
-        let nag = planner.plan(tasks: [cur, other], now: T.at(15, 2)).first!
+        let nag = planner.plan(tasks: [cur, other], now: T.at(14, 30)).first { $0.kind == .due }!
         XCTAssertEqual(NagText.title(nag), "Время вышло")
-        XCTAssertEqual(NagText.body(nag, T.cal), "Почта — дедлайн в 14:40, просрочено на 23 мин · ещё горят: 1")
+        XCTAssertEqual(NagText.body(nag, T.cal), "Почта — по плану до 14:40, идёт 40 мин")
+        let both = planner.plan(tasks: [other, T.todo("Отчёт", start: T.at(15), due: T.at(16), created: T.at(10))], now: T.at(15, 2)).first!
+        XCTAssertEqual(NagText.body(both, T.cal), "Kafka — старт в 15:00, прошло 3 мин · ещё горят: 1")
         let first = planner.plan(tasks: [other], now: T.at(14, 59).addingTimeInterval(30)).first!
         XCTAssertEqual(NagText.title(first), "Пора начинать")
         XCTAssertEqual(NagText.body(first, T.cal), "Kafka — старт в 15:00")
@@ -711,5 +770,30 @@ final class ImportGoalCountTests: XCTestCase {
 
     func testPlainPreviewHasNoMarkup() {
         XCTAssertEqual(NotesMarkdown.plain("**Что знать:** топик\n- *раз*"), "Что знать: топик • раз")
+    }
+}
+
+final class FormDayTests: XCTestCase {
+    func testWindowAroundTask() {
+        XCTAssertEqual(FormDay.window(start: T.at(15), due: T.at(16, 30), T.cal), 13...19)
+        XCTAssertEqual(FormDay.window(start: T.at(23), due: T.at(23, 30), T.cal), 20...24, "у конца дня — минимум 4 часа, не дальше полуночи")
+        XCTAssertEqual(FormDay.window(start: T.at(0, 30), due: T.at(1), T.cal), 0...4)
+    }
+
+    func testClashes() {
+        let gym = T.todo("Зал", start: T.at(17, 30), due: T.at(19))
+        let call = T.todo("Созвон", start: T.at(16), due: T.at(16, 30))
+        let done = TaskSnapshot(title: "Было", status: .done, startAt: T.at(17), dueAt: T.at(18), completedAt: T.at(18))
+        let backlog = TaskSnapshot(title: "Когда-нибудь", status: .backlog)
+        let all = [gym, call, done, backlog]
+        let hit = FormDay.clashes(start: T.at(16, 30), due: T.at(18), excluding: nil, all)
+        XCTAssertEqual(hit.map(\.title), ["Зал"], "стык 16:30 — не пересечение; выполненные не считаем")
+        XCTAssertTrue(FormDay.clashes(start: T.at(17, 30), due: T.at(19), excluding: gym.id, all).isEmpty, "сама с собой не пересекается")
+    }
+
+    func testDayTitle() {
+        XCTAssertEqual(RitmCalendar.dayTitle(T.at(15), now: T.at(9), T.cal), "Сегодня, чт 10")
+        XCTAssertEqual(RitmCalendar.dayTitle(T.at(15, day: 1), now: T.at(9), T.cal), "Завтра, пт 11")
+        XCTAssertEqual(RitmCalendar.dayTitle(T.at(15, day: 3), now: T.at(9), T.cal), "Вс 13 декабря")
     }
 }

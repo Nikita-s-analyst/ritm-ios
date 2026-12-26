@@ -272,7 +272,15 @@ enum TaskRules {
         n.status = .doing
         n.takenAt = now
         n.updatedAt = now
-        // взял раньше времени — «начать к» не трогаем; дедлайн остаётся прежним
+        // тайминги под факт: старт = когда взял (раньше или позже плана), конец не трогаем.
+        // Взял уже после планового конца — конец сдвигается, плановая длительность сохраняется.
+        let duration = max(t.duration ?? defaultDuration, 60)
+        n.startAt = now
+        if let due = t.dueAt, due > now {
+            n.dueAt = due
+        } else {
+            n.dueAt = now.addingTimeInterval(duration)
+        }
         return n
     }
 
@@ -283,6 +291,10 @@ enum TaskRules {
         n.status = .done
         n.completedAt = now
         n.updatedAt = now
+        // конец = когда нажал «Готово». Старт не трогаем, если только закрыл раньше планового старта
+        n.dueAt = now
+        if let s = n.startAt, s > now { n.startAt = now }
+        if n.startAt == nil { n.startAt = t.takenAt ?? now }
         return n
     }
 
@@ -364,6 +376,17 @@ enum RitmCalendar {
     /// 0 = понедельник … 6 = воскресенье
     static func weekdayIndex(_ date: Date, _ cal: Calendar = calendar) -> Int {
         (cal.component(.weekday, from: date) + 5) % 7
+    }
+
+    /// «Сегодня, сб 26», «Завтра, вс 27», «Пн 28 декабря»
+    static func dayTitle(_ day: Date, now: Date = .now, _ cal: Calendar = calendar) -> String {
+        let wd = weekdayShort[weekdayIndex(day, cal)].lowercased()
+        let base = "\(wd) \(cal.component(.day, from: day))"
+        if cal.isDate(day, inSameDayAs: now) { return "Сегодня, " + base }
+        if let tomorrow = cal.date(byAdding: .day, value: 1, to: now), cal.isDate(day, inSameDayAs: tomorrow) {
+            return "Завтра, " + base
+        }
+        return base.prefix(1).uppercased() + base.dropFirst() + " " + monthGenitive[cal.component(.month, from: day) - 1]
     }
 
     static func hm(_ date: Date, _ cal: Calendar = calendar) -> String {

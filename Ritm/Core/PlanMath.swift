@@ -201,3 +201,28 @@ struct DayProgress: Equatable {
 
     var fraction: Double { total == 0 ? 0 : Double(done) / Double(total) }
 }
+
+/// Шкала дня в форме задачи: какие часы показать и с чем новая задача пересекается
+enum FormDay {
+    /// Часы вокруг задачи: по 2 часа до и после, минимум 4 часа
+    static func window(start: Date, due: Date, _ cal: Calendar = RitmCalendar.calendar) -> ClosedRange<Int> {
+        let dayStart = cal.startOfDay(for: start)
+        let dayEnd = cal.date(byAdding: .day, value: 1, to: dayStart)!
+        let s = Int(floor(start.timeIntervalSince(dayStart) / 3600))
+        let e = Int(ceil(min(max(due, start), dayEnd).timeIntervalSince(dayStart) / 3600))
+        var lo = max(0, s - 2)
+        let hi = min(24, max(e + 2, lo + 4))
+        if hi - lo < 4 { lo = max(0, hi - 4) }
+        return lo...hi
+    }
+
+    /// Задачи «к выполнению» и «в работе», которые по времени налезают на [start, due)
+    static func clashes(start: Date, due: Date, excluding id: UUID?, _ tasks: [TaskSnapshot]) -> [TaskSnapshot] {
+        tasks.filter { t in
+            guard t.id != id, t.status == .todo || t.status == .doing,
+                  let s = t.startAt, let e = t.dueAt else { return false }
+            return s < due && e > start
+        }
+        .sorted(by: TaskOrder.byStart)
+    }
+}

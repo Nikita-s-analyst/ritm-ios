@@ -232,14 +232,7 @@ struct PlanView: View {
         monthStart = RitmCalendar.calendar.date(byAdding: .month, value: n, to: monthStart)!
     }
 
-    private func dayTitle(_ day: Date) -> String {
-        let cal = RitmCalendar.calendar
-        let wd = RitmCalendar.weekdayShort[RitmCalendar.weekdayIndex(day)].lowercased()
-        let base = "\(wd) \(cal.component(.day, from: day))"
-        if cal.isDateInToday(day) { return "Сегодня, " + base }
-        if cal.isDateInTomorrow(day) { return "Завтра, " + base }
-        return base.prefix(1).uppercased() + base.dropFirst() + " " + RitmCalendar.monthGenitive[cal.component(.month, from: day) - 1]
-    }
+    private func dayTitle(_ day: Date) -> String { RitmCalendar.dayTitle(day) }
 
 }
 

@@ -32,6 +32,8 @@ struct TaskFormView: View {
     @FocusState private var notesFocused: Bool
     /// Описание показываем отрисованным Markdown, а исходный текст — только когда правишь
     @State private var editingNotes = false
+    /// id черновика новой задачи — чтобы шкала дня рисовала её отдельно от остальных
+    @State private var draftID = UUID()
 
     /// goalID/stageID — подставить цель и этап (кнопка «+ Задача в этап»);
     /// start/due — подставить время (тап по свободному окну на шкале дня)
@@ -87,6 +89,7 @@ struct TaskFormView: View {
 
                     if status == .todo || status == .doing {
                         timeCard
+                        dayCard
                     } else if status == .backlog {
                         softCard
                     }
@@ -191,9 +194,18 @@ struct TaskFormView: View {
             Divider().overlay(Color.white.opacity(0.08))
             timeRow("Закончить", $due, id: "duePicker")
             Text(status == .todo
-                 ? "С «начать» приложение пинает каждую минуту, пока не нажмёшь «В работу»."
-                 : "После «закончить» приложение пинает каждую минуту, пока не нажмёшь «Готово».")
+                 ? "С «начать» приложение пинает каждую минуту, пока не нажмёшь «В работу». Время подстроится под факт: старт — когда взял, конец — когда нажал «Готово»."
+                 : "В «закончить» придёт одно напоминание: «Готово» или «Не готово». Конец запишется, когда нажмёшь «Готово».")
                 .font(.caption).foregroundStyle(Theme.secondaryText)
+        }
+        .formCard()
+    }
+
+    /// Шкала дня, выбранного в «Начать»: занятое время и пересечения
+    private var dayCard: some View {
+        TimelineView(.everyMinute) { ctx in
+            FormDayView(start: start, due: due, draftID: existing?.id ?? draftID,
+                        tasks: store.snapshots(), goals: store.goals(), now: ctx.date)
         }
         .formCard()
     }
@@ -317,6 +329,9 @@ struct TaskFormView: View {
                     .lineLimit(1...14)
                     .font(.subheadline)
                     .focused($notesFocused)
+                    // пустое описание: поле видно без «Изменить». Без этого после первой буквы
+                    // описание переставало быть пустым, поле подменялось текстом и клавиатура закрывалась
+                    .onChange(of: notesFocused) { _, focused in if focused { editingNotes = true } }
                     .accessibilityIdentifier("notesField")
             } else {
                 // без тапа по тексту: иначе тап по ссылке открывал бы правку, а не ссылку

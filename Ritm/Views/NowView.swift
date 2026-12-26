@@ -251,7 +251,7 @@ struct CurrentCard: View {
                 }
                 Spacer()
                 if task.isOverdue(now: now), let due = task.dueAt {
-                    Chip(text: "Просрочено \(Minutes.text(from: due, to: now))", color: Theme.alarm)
+                    Chip(text: "Сверх плана \(Minutes.text(from: due, to: now))", color: Theme.alarm)
                         .accessibilityIdentifier("overdueChip")
                 }
             }
@@ -304,10 +304,12 @@ struct CurrentCard: View {
 
     private var timeLine: String {
         var parts: [String] = []
-        if let taken = task.takenAt { parts.append("Взял в " + RitmCalendar.hm(taken)) }
+        if let started = task.takenAt ?? task.startAt {
+            parts.append("Начал в " + RitmCalendar.hm(started))
+            if now > started { parts.append("идёт " + Minutes.text(from: started, to: now)) }
+        }
         if let due = task.dueAt {
-            parts.append("до " + RitmCalendar.relative(due, now: now))
-            if due > now { parts.append("осталось " + Minutes.text(from: now, to: due)) }
+            parts.append("план до " + RitmCalendar.relative(due, now: now))
         }
         return parts.joined(separator: " · ")
     }

@@ -19,6 +19,7 @@ struct MoreView: View {
     @State private var message: String?
     @State private var copied = false
     @State private var copiedJSON = false
+    @AppStorage(LiveActivityManager.enabledKey) private var liveEnabled = true
     /// NavigationPath, а не [String]: отсюда открываются и разделы (строки), и цели (UUID)
     @State private var path: NavigationPath = {
         var p = NavigationPath()
@@ -101,12 +102,18 @@ struct MoreView: View {
                 }
 
                 Section {
-                    LabeledContent("Live Activity", value: LiveActivityManager.shared.statusText)
+                    Toggle("Live Activity", isOn: $liveEnabled)
+                        .tint(Theme.accent)
+                        .accessibilityIdentifier("liveActivityToggle")
+                        .onChange(of: liveEnabled) { _, _ in
+                            LiveActivityManager.shared.sync(store.snapshots(), goals: store.goals())
+                        }
+                    LabeledContent("Статус", value: LiveActivityManager.shared.statusText)
                         .accessibilityIdentifier("liveActivityStatus")
                 } header: {
-                    Text("Плашка на экране блокировки")
+                    Text("Экран блокировки")
                 } footer: {
-                    Text("Работает в сборке Ritm-live.ipa: возьми задачу в работу — плашка с таймером и кнопкой «Готово» появится на экране блокировки и в Dynamic Island.")
+                    Text("Задача в работе на экране блокировки и в Dynamic Island (сборка Ritm-live.ipa). Выключишь — текущая плашка пропадёт сразу, новые не появятся. Уведомления это не трогает.")
                 }
 
                 Section("Подпись") {

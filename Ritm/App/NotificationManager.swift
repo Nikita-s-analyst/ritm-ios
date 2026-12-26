@@ -10,7 +10,7 @@ final class NotificationManager: NSObject, ObservableObject {
     enum Category {
         static let start = "NAG_START"
         static let startNeedsApp = "NAG_START_APP"
-        static let overdue = "NAG_OVERDUE"
+        static let due = "NAG_DUE"
         static let info = "INFO"
     }
 
@@ -18,6 +18,7 @@ final class NotificationManager: NSObject, ObservableObject {
         static let take = "TAKE"
         static let takeInApp = "TAKE_APP"
         static let done = "DONE"
+        static let notDone = "NOT_DONE"
         static let snooze15 = "SNOOZE15"
         static let snooze60 = "SNOOZE60"
     }
@@ -51,12 +52,13 @@ final class NotificationManager: NSObject, ObservableObject {
         let take = UNNotificationAction(identifier: Action.take, title: "В работе", options: [])
         let takeInApp = UNNotificationAction(identifier: Action.takeInApp, title: "В работе", options: [.foreground])
         let done = UNNotificationAction(identifier: Action.done, title: "Готово", options: [])
+        let notDone = UNNotificationAction(identifier: Action.notDone, title: "Не готово", options: [])
         let s15 = UNNotificationAction(identifier: Action.snooze15, title: "+15 минут", options: [])
         let s60 = UNNotificationAction(identifier: Action.snooze60, title: "+1 час", options: [])
         center.setNotificationCategories([
             UNNotificationCategory(identifier: Category.start, actions: [take, s15, s60], intentIdentifiers: []),
             UNNotificationCategory(identifier: Category.startNeedsApp, actions: [takeInApp, s15, s60], intentIdentifiers: []),
-            UNNotificationCategory(identifier: Category.overdue, actions: [done, s15, s60], intentIdentifiers: []),
+            UNNotificationCategory(identifier: Category.due, actions: [done, notDone], intentIdentifiers: []),
             UNNotificationCategory(identifier: Category.info, actions: [], intentIdentifiers: [])
         ])
         if let raw = UserDefaults.standard.string(forKey: Self.conflictKey), let id = UUID(uuidString: raw) {
@@ -100,7 +102,7 @@ final class NotificationManager: NSObject, ObservableObject {
         c.userInfo = ["taskID": nag.taskID.uuidString]
         switch nag.kind {
         case .start: c.categoryIdentifier = nag.takeNeedsApp ? Category.startNeedsApp : Category.start
-        case .overdue: c.categoryIdentifier = Category.overdue
+        case .due: c.categoryIdentifier = Category.due
         }
         let comps = Calendar.current.dateComponents([.year, .month, .day, .hour, .minute, .second], from: nag.fireDate)
         let trigger = UNCalendarNotificationTrigger(dateMatching: comps, repeats: false)
@@ -168,6 +170,9 @@ final class NotificationManager: NSObject, ObservableObject {
                     askInApp(taskID)
                 }
             case Action.done: try store.complete(taskID)
+            case Action.notDone:
+                // задача идёт дальше, пинков больше нет; плашка переходит в «сверх плана»
+                LiveActivityManager.shared.sync(store.snapshots(), goals: store.goals())
             case Action.snooze15: try store.snooze(taskID, by: 15 * 60)
             case Action.snooze60: try store.snooze(taskID, by: 3600)
             default: break   // просто открыли уведомление

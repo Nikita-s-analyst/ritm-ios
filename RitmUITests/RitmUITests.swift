@@ -75,6 +75,22 @@ final class RitmUITests: XCTestCase {
         XCTAssertTrue(element(app, "takeButton").exists)
     }
 
+    func testFormDayAndNotesKeepFocus() {
+        let app = launch(demo: false)
+        XCTAssertTrue(element(app, "addTask").waitForExistence(timeout: 10))
+        element(app, "addTask").tap()
+        XCTAssertTrue(element(app, "titleField").waitForExistence(timeout: 5))
+        XCTAssertTrue(element(app, "formDay").waitForExistence(timeout: 3), "под временем — шкала дня")
+        XCTAssertTrue(element(app, "draftBlock").exists, "новая задача на шкале")
+        let notes = scrolledTo(app, "notesField")
+        XCTAssertTrue(notes.exists)
+        notes.tap()
+        // раньше после первой буквы поле подменялось текстом и клавиатура закрывалась — typeText падал на второй
+        notes.typeText("Ab")
+        XCTAssertTrue(element(app, "notesField").exists, "после ввода поле осталось")
+        XCTAssertEqual(element(app, "notesField").value as? String, "Ab")
+    }
+
     func testCreateWithoutTitleShowsError() {
         let app = launch(demo: false)
         XCTAssertTrue(element(app, "addTask").waitForExistence(timeout: 10))
@@ -252,6 +268,22 @@ final class RitmUITests: XCTestCase {
         XCTAssertTrue(labeled(app, "Переподписать приложения").waitForExistence(timeout: 3), "закрытая больше суток назад — в архиве")
         app.navigationBars.buttons.firstMatch.tap()
         XCTAssertTrue(scrolledTo(app, "plannedCount").exists, "диагностика пинков на месте")
+    }
+
+    func testLiveActivityToggle() {
+        let app = launch(screen: "more")
+        let toggle = scrolledTo(app, "liveActivityToggle")
+        XCTAssertTrue(toggle.waitForExistence(timeout: 10))
+        let before = toggle.value as? String
+        // тап по самому переключателю у правого края строки
+        let flip = { toggle.coordinate(withNormalizedOffset: CGVector(dx: 0.93, dy: 0.5)).tap() }
+        flip()
+        XCTAssertNotEqual(toggle.value as? String, before, "переключатель переключается")
+        if before == "1" {
+            XCTAssertTrue(labeled(app, "выключено").waitForExistence(timeout: 3), "статус — выключено")
+        }
+        flip()   // вернуть как было: настройка живёт между запусками
+        XCTAssertEqual(toggle.value as? String, before)
     }
 
     func testDoneListInMore() {

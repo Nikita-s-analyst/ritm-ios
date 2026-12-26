@@ -31,8 +31,8 @@ struct QuietHours: Equatable, Sendable {
 enum NagKind: String, Equatable, Sendable {
     /// «К выполнению», наступило «начать к»
     case start
-    /// «В работе», наступило «закончить к»
-    case overdue
+    /// «В работе», наступило плановое «закончить к» — один раз, с кнопками «Готово» / «Не готово»
+    case due
 }
 
 /// Один запланированный пинок
@@ -49,11 +49,14 @@ struct Nag: Equatable, Sendable {
     let isLastInQueue: Bool
     /// К какому времени относится пинок (start или due) — для текста
     let referenceDate: Date
+    /// Для пинка по концу: когда задачу взяли — чтобы написать «идёт 50 мин»
+    var startedAt: Date? = nil
 }
 
-/// Раскладывает пинки по минутам на ближайшее время.
-/// iOS держит не больше 64 запланированных уведомлений, поэтому берём `capacity` ближайших минут,
-/// в каждую — одно уведомление про самую срочную задачу.
+/// Раскладывает пинки на ближайшее время.
+/// По старту — каждую минуту, пока задачу не возьмут: iOS держит не больше 64 уведомлений,
+/// поэтому берём `capacity` ближайших минут, в каждую — одно уведомление про самую раннюю задачу.
+/// По концу задачи в работе — один пинок в плановое «закончить к» (сверх `capacity`).
 struct NagPlanner: Sendable {
     var quiet = QuietHours()
     var capacity = 60
@@ -63,10 +66,20 @@ struct NagPlanner: Sendable {
     func plan(tasks: [TaskSnapshot], now: Date) -> [Nag] {
         let active = tasks.filter { $0.status == .todo || $0.status == .doing }
         guard !active.isEmpty, capacity > 0 else { return [] }
-        let doingID = active.first { $0.status == .doing }?.id
+        let doing = active.first { $0.status == .doing }
+        let doingID = doing?.id
         let limit = now.addingTimeInterval(horizon)
 
         var result: [Nag] = []
+        var dueNag: Nag? = nil
+        if let doing, let due = doing.dueAt {
+            let fire = Self.ceilMinute(quiet.nextAllowed(after: due))
+            if fire > now && fire <= limit {
+                dueNag = Nag(fireDate: fire, taskID: doing.id, kind: .due, title: doing.title, othersCount: 0,
+                             takeNeedsApp: false, isLastInQueue: false, referenceDate: due,
+                             startedAt: doing.takenAt ?? doing.startAt)
+            }
+        }
         // первая минута — следующая целая минута после «сейчас»
         var t = Self.ceilMinute(now.addingTimeInterval(1))
         var truncated = false
@@ -84,8 +97,8 @@ struct NagPlanner: Sendable {
                 continue
             }
             if result.count == capacity { truncated = true; break }
-            let ref = (top.status == .doing ? top.dueAt : top.startAt) ?? t
-            result.append(Nag(fireDate: t, taskID: top.id, kind: top.status == .doing ? .overdue : .start,
+            let ref = top.startAt ?? t
+            result.append(Nag(fireDate: t, taskID: top.id, kind: .start,
                               title: top.title, othersCount: burning.count - 1,
                               takeNeedsApp: top.status == .todo && doingID != nil && doingID != top.id,
                               isLastInQueue: false, referenceDate: ref))
@@ -97,23 +110,20 @@ struct NagPlanner: Sendable {
                               othersCount: last.othersCount, takeNeedsApp: last.takeNeedsApp,
                               isLastInQueue: true, referenceDate: last.referenceDate))
         }
-        return result
+        if let dueNag { result.append(dueNag) }
+        return result.sorted { $0.fireDate < $1.fireDate }
     }
 
-    /// Горящие задачи в момент `t`, самая срочная первой:
-    /// сначала просроченная задача в работе, потом «к выполнению» по самому раннему «начать к».
+    /// Задачи «к выполнению», у которых наступило «начать к», самая ранняя первой
     static func burning(_ tasks: [TaskSnapshot], at t: Date) -> [TaskSnapshot] {
-        let overdue = tasks.filter { $0.isOverdue(now: t) }
-        let starting = tasks.filter { $0.isStartBurning(now: t) }
+        tasks.filter { $0.isStartBurning(now: t) }
             .sorted { ($0.startAt!, $0.createdAt, $0.id.uuidString) < ($1.startAt!, $1.createdAt, $1.id.uuidString) }
-        return overdue + starting
     }
 
     static func nextEvent(_ tasks: [TaskSnapshot], after t: Date) -> Date? {
         tasks.compactMap { task -> Date? in
             switch task.status {
             case .todo: return task.startAt.flatMap { $0 > t ? $0 : nil }
-            case .doing: return task.dueAt.flatMap { $0 > t ? $0 : nil }
             default: return nil
             }
         }.min()
@@ -129,11 +139,11 @@ enum NagText {
     static func title(_ nag: Nag) -> String {
         switch nag.kind {
         case .start: return "Пора начинать"
-        case .overdue: return "Время вышло"
+        case .due: return "Время вышло"
         }
     }
 
-    /// «Kafka — старт в 15:00, прошло 3 мин» / «Почта — дедлайн в 14:40, просрочено на 23 мин»
+    /// «Kafka — старт в 15:00, прошло 3 мин» / «Почта — по плану до 14:40, идёт 50 мин»
     static func body(_ nag: Nag, _ cal: Calendar = RitmCalendar.calendar) -> String {
         let at = RitmCalendar.hm(nag.referenceDate, cal)
         let late = max(0, Int(nag.fireDate.timeIntervalSince(nag.referenceDate) / 60))
@@ -142,9 +152,12 @@ enum NagText {
         case .start:
             s += "старт в " + at
             if late > 0 { s += ", прошло \(minutesText(late))" }
-        case .overdue:
-            s += "дедлайн в " + at
-            if late > 0 { s += ", просрочено на \(minutesText(late))" }
+        case .due:
+            s += "по плану до " + at
+            if let started = nag.startedAt {
+                let going = max(0, Int(nag.fireDate.timeIntervalSince(started) / 60))
+                s += ", идёт \(minutesText(going))"
+            }
         }
         if nag.othersCount > 0 { s += " · ещё горят: \(nag.othersCount)" }
         if nag.isLastInQueue { s += "\nОткрой «Ритм», иначе напоминания остановятся" }

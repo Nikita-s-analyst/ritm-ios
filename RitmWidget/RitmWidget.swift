@@ -21,15 +21,81 @@ private func hm(_ d: Date) -> String {
     return f.string(from: d)
 }
 
-/// Оставшееся время: обратный отсчёт до дедлайна (после него — 0:00, плашка краснеет при следующем обновлении)
-private struct Remaining: View {
+/// Сколько задача уже идёт: тикает сама, без обновлений из приложения
+private func elapsed(_ s: RitmActivityAttributes.ContentState) -> Text {
+    Text(timerInterval: s.takenAt...s.takenAt.addingTimeInterval(24 * 3600), countsDown: false)
+}
+
+/// Вышла за план. Считается в момент отрисовки: красной плашка становится при следующем обновлении
+/// (кнопка «Не готово» в уведомлении или открытие приложения) — сама по себе она перерисоваться не может.
+private func isOver(_ s: RitmActivityAttributes.ContentState) -> Bool { s.dueAt <= .now }
+
+/// Вторая строка: «47:12 · план до 15:30» или «1:12:05 · сверх плана с 15:30»
+private func statusLine(_ s: RitmActivityAttributes.ContentState) -> Text {
+    if isOver(s) {
+        return (elapsed(s).bold() + Text(" · сверх плана с \(hm(s.dueAt))")).foregroundStyle(alarm)
+    }
+    return elapsed(s).bold().foregroundStyle(Color.white) + Text(" · план до \(hm(s.dueAt))").foregroundStyle(secondary)
+}
+
+/// Кольцо: доля плана, заполняется само; за планом — красное целиком
+private struct PlanRing: View {
     let state: RitmActivityAttributes.ContentState
+    var size: CGFloat = 48
+    var line: CGFloat = 5
+
     var body: some View {
-        if state.dueAt > .now {
-            Text(timerInterval: Date.now...state.dueAt, countsDown: true)
-                .monospacedDigit()
-        } else {
-            Text("время вышло").foregroundStyle(alarm)
+        ZStack {
+            Circle().stroke(Color.white.opacity(0.14), lineWidth: line)
+            if isOver(state) {
+                Circle().stroke(alarm, lineWidth: line)
+            } else {
+                ProgressView(timerInterval: state.takenAt...max(state.dueAt, state.takenAt.addingTimeInterval(60)),
+                             countsDown: false) {
+                    EmptyView()
+                } currentValueLabel: {
+                    EmptyView()
+                }
+                .progressViewStyle(.circular)
+                .tint(accent)
+            }
+        }
+        .frame(width: size, height: size)
+    }
+}
+
+private struct DoneButton: View {
+    let taskID: String
+    var size: CGFloat = 44
+
+    var body: some View {
+        Button(intent: CompleteTaskIntent(taskID: taskID)) {
+            Image(systemName: "checkmark")
+                .font(.system(size: size * 0.42, weight: .bold))
+                .foregroundStyle(Color(red: 0.05, green: 0.055, blue: 0.067))
+                .frame(width: size, height: size)
+                .background(accent, in: Circle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("Готово")
+    }
+}
+
+/// Вариант В из макетов: кольцо плана, название, время, кнопка ✓
+private struct CompactRow: View {
+    let context: ActivityViewContext<RitmActivityAttributes>
+    var ring: CGFloat = 48
+
+    var body: some View {
+        let s = context.state
+        HStack(spacing: 12) {
+            PlanRing(state: s, size: ring)
+            VStack(alignment: .leading, spacing: 3) {
+                Text(s.title).font(.headline).foregroundStyle(.white).lineLimit(1)
+                statusLine(s).font(.subheadline.monospacedDigit()).lineLimit(1)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            DoneButton(taskID: context.attributes.taskID)
         }
     }
 }
@@ -38,38 +104,11 @@ struct LockScreenView: View {
     let context: ActivityViewContext<RitmActivityAttributes>
 
     var body: some View {
-        let s = context.state
-        VStack(alignment: .leading, spacing: 8) {
-            HStack(spacing: 8) {
-                Text("В РАБОТЕ").font(.caption2.weight(.bold)).foregroundStyle(accent)
-                if let g = s.goalLabel {
-                    Text(g).font(.caption2.weight(.semibold)).lineLimit(1)
-                        .foregroundStyle(s.goalColor.map(hex) ?? secondary)
-                }
-                Spacer()
-                Remaining(state: s).font(.headline).foregroundStyle(.white)
-            }
-            Text(s.title).font(.headline).foregroundStyle(.white).lineLimit(2)
-            ProgressView(timerInterval: s.takenAt...max(s.dueAt, s.takenAt.addingTimeInterval(60)), countsDown: false) {
-                EmptyView()
-            } currentValueLabel: {
-                EmptyView()
-            }
-            .tint(accent)
-            HStack {
-                Text("до \(hm(s.dueAt))" + (s.total > 0 ? " · чек-лист \(s.checked)/\(s.total)" : ""))
-                    .font(.caption).foregroundStyle(secondary)
-                Spacer()
-                Button(intent: CompleteTaskIntent(taskID: context.attributes.taskID)) {
-                    Text("Готово").font(.subheadline.weight(.bold)).padding(.horizontal, 6)
-                }
-                .tint(accent)
-                .buttonStyle(.borderedProminent)
-            }
-        }
-        .padding(16)
-        .activityBackgroundTint(Color(red: 0.05, green: 0.055, blue: 0.067))
-        .activitySystemActionForegroundColor(accent)
+        CompactRow(context: context)
+            .padding(.horizontal, 14)
+            .padding(.vertical, 12)
+            .activityBackgroundTint(Color(red: 0.05, green: 0.055, blue: 0.067))
+            .activitySystemActionForegroundColor(accent)
     }
 }
 
@@ -81,32 +120,20 @@ struct RitmLiveActivity: Widget {
         } dynamicIsland: { context in
             let s = context.state
             return DynamicIsland {
-                DynamicIslandExpandedRegion(.leading) {
-                    Image(systemName: "timer").foregroundStyle(accent).padding(.leading, 4)
-                }
-                DynamicIslandExpandedRegion(.trailing) {
-                    Remaining(state: s).font(.headline).padding(.trailing, 4)
-                }
-                DynamicIslandExpandedRegion(.center) {
-                    Text(s.title).font(.headline).lineLimit(1)
-                }
                 DynamicIslandExpandedRegion(.bottom) {
-                    HStack {
-                        Text("до \(hm(s.dueAt))").font(.caption).foregroundStyle(secondary)
-                        Spacer()
-                        Button(intent: CompleteTaskIntent(taskID: context.attributes.taskID)) {
-                            Text("Готово").font(.subheadline.weight(.bold))
-                        }
-                        .tint(accent)
-                        .buttonStyle(.borderedProminent)
-                    }
+                    CompactRow(context: context, ring: 44)
+                        .padding(.horizontal, 4)
                 }
             } compactLeading: {
-                Image(systemName: "timer").foregroundStyle(accent)
+                PlanRing(state: s, size: 20, line: 3)
             } compactTrailing: {
-                Remaining(state: s).frame(maxWidth: 52).font(.caption.weight(.semibold))
+                elapsed(s)
+                    .monospacedDigit()
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(isOver(s) ? alarm : accent)
+                    .frame(maxWidth: 52)
             } minimal: {
-                Image(systemName: "timer").foregroundStyle(accent)
+                PlanRing(state: s, size: 20, line: 3)
             }
             .keylineTint(accent)
         }

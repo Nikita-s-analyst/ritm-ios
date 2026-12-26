@@ -80,7 +80,7 @@ enum DemoData {
         }
         let tasks: [TaskSnapshot] = [
             TaskSnapshot(title: "Разобрать почту за неделю", status: .doing,
-                         startAt: m(-60), dueAt: m(-23), takenAt: m(-50), createdAt: m(-300),
+                         startAt: m(-50), dueAt: m(-23), takenAt: m(-50), createdAt: m(-300),
                          checklist: [CheckItem(text: "Входящие от заказчика", done: true), CheckItem(text: "Рассылки — отписаться"),
                                      CheckItem(text: "Ответить по счёту")]),
             TaskSnapshot(title: "Дописать спецификацию по Kafka-потоку", notes: "Топик реализаций, поля из постановки.\n- **ключ** — id реализации\n- схема в *Avro*\nПостановка: https://github.com/Nikita-s-analyst/ritm-ios",

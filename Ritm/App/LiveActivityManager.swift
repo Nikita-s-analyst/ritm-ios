@@ -7,12 +7,16 @@ import UIKit
 @MainActor
 final class LiveActivityManager {
     static let shared = LiveActivityManager()
+    /// Выключатель в «Ещё»: по умолчанию включено
+    nonisolated static let enabledKey = "liveActivityEnabled"
     var enabled = true
+    var userEnabled: Bool { UserDefaults.standard.object(forKey: Self.enabledKey) as? Bool ?? true }
     /// Последняя ошибка запуска — для диагностики в «Ещё»
     private(set) var lastError: String?
 
     var statusText: String {
-        guard ActivityAuthorizationInfo().areActivitiesEnabled else { return "выключены в настройках" }
+        guard userEnabled else { return "выключено" }
+        guard ActivityAuthorizationInfo().areActivitiesEnabled else { return "выключены в настройках iOS" }
         if let lastError { return "ошибка: \(lastError)" }
         return Activity<RitmActivityAttributes>.activities.isEmpty ? "включены, плашки нет" : "плашка показана"
     }
@@ -22,7 +26,7 @@ final class LiveActivityManager {
         let current = tasks.first { $0.status == .doing }
         let running = Activity<RitmActivityAttributes>.activities
 
-        guard let current, let taken = current.takenAt ?? current.startAt, let due = current.dueAt else {
+        guard userEnabled, let current, let taken = current.takenAt ?? current.startAt, let due = current.dueAt else {
             for a in running { Task { await a.end(nil, dismissalPolicy: .immediate) } }
             return
         }
